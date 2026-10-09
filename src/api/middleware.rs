@@ -4,6 +4,7 @@
 
 use crate::api::{ApiResponse, ApiState};
 use crate::distributed::rate_limiting::RateLimitResult;
+use std::net::{IpAddr, SocketAddr};
 use axum::{
     extract::Request,
     http::StatusCode,
@@ -21,6 +22,56 @@ fn sanitize_header_for_log(value: &str) -> String {
         .filter(|c| !c.is_control() || *c == ' ')
         .take(200)
         .collect()
+}
+
+/// The address to rate-limit a request under.
+///
+/// A peer that is not a trusted proxy IS the client: its headers are ignored. A trusted
+/// proxy is believed: the client is the rightmost `X-Forwarded-For` entry that is not itself
+/// a trusted proxy (the entries to its left were supplied by the client and are ignored),
+/// else the proxy's own address (`X-Real-IP` is not consulted: many proxies pass a
+/// client-supplied copy through). Every trusted proxy must APPEND to `X-Forwarded-For`
+/// rather than pass it through. Anything unparsable falls back to the peer.
+pub(crate) fn forwarded_client_ip(
+    peer: IpAddr,
+    headers: &axum::http::HeaderMap,
+    trusted_proxies: &[IpAddr],
+) -> IpAddr {
+    let peer = peer.to_canonical();
+    let is_trusted = |ip: &IpAddr| trusted_proxies.iter().any(|t| t.to_canonical() == *ip);
+    if !is_trusted(&peer) {
+        return peer;
+    }
+    let entries: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    for entry in entries.iter().rev() {
+        match parse_forwarded_addr(entry) {
+            Some(ip) if is_trusted(&ip) => continue,
+            Some(ip) => return ip,
+            None => return peer,
+        }
+    }
+    peer
+}
+
+/// Parse one `X-Forwarded-For` entry: a bare address, `addr:port`, or `[v6]` / `[v6]:port`.
+fn parse_forwarded_addr(entry: &str) -> Option<IpAddr> {
+    if let Ok(ip) = entry.parse::<IpAddr>() {
+        return Some(ip.to_canonical());
+    }
+    if let Ok(sock) = entry.parse::<SocketAddr>() {
+        return Some(sock.ip().to_canonical());
+    }
+    entry
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|inner| inner.parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
 }
 
 /// Rate limiting middleware backed by [`crate::distributed::rate_limiting::DistributedRateLimiter`].
