@@ -746,44 +746,6 @@ enum ClientKind {
     Confidential,
 }
 
-/// Authenticate the client of an authorization-code exchange (RFC 6749 section 3.2.1).
-///
-/// The client must be registered (`oauth2_client:{id}`). A client whose record holds a
-/// secret (hashed, or a legacy plain one) is confidential and MUST present exactly that secret;
-/// a missing or wrong secret is `invalid_client`. Whether a client is public is decided by its
-/// registration, never by what the request carries.
-async fn authenticate_token_client(
-    state: &ApiState,
-    client_id: &str,
-    presented_secret: Option<&str>,
-) -> std::result::Result<ClientKind, Box<ApiResponse<TokenResponse>>> {
-    let Some(record) = load_client_record(state, client_id).await? else {
-        return Err(refusal("invalid_client", "Unknown client"));
-    };
-    match super::client_secret::is_confidential(&record) {
-        false => Ok(ClientKind::Public),
-        true => {
-            let authenticated = match presented_secret {
-                Some(presented) => {
-                    super::client_secret::authenticate(
-                        state.auth_framework.storage().as_ref(),
-                        client_id,
-                        &record,
-                        presented,
-                    )
-                    .await
-                }
-                None => false,
-            };
-            if authenticated {
-                Ok(ClientKind::Confidential)
-            } else {
-                Err(refusal("invalid_client", "Client authentication failed"))
-            }
-        }
-    }
-}
-
 /// Scopes granted to clients that were registered without any scope information.
 const DEFAULT_CLIENT_SCOPES: [&str; 3] = ["openid", "profile", "email"];
 
@@ -843,6 +805,44 @@ fn effective_scope(
         }
     }
     Ok(granted.join(" "))
+}
+
+/// Authenticate the client of an authorization-code exchange (RFC 6749 section 3.2.1).
+///
+/// The client must be registered (`oauth2_client:{id}`). A client whose record holds a
+/// secret (hashed, or a legacy plain one) is confidential and MUST present exactly that secret;
+/// a missing or wrong secret is `invalid_client`. Whether a client is public is decided by its
+/// registration, never by what the request carries.
+async fn authenticate_token_client(
+    state: &ApiState,
+    client_id: &str,
+    presented_secret: Option<&str>,
+) -> std::result::Result<ClientKind, Box<ApiResponse<TokenResponse>>> {
+    let Some(record) = load_client_record(state, client_id).await? else {
+        return Err(refusal("invalid_client", "Unknown client"));
+    };
+    match super::client_secret::is_confidential(&record) {
+        false => Ok(ClientKind::Public),
+        true => {
+            let authenticated = match presented_secret {
+                Some(presented) => {
+                    super::client_secret::authenticate(
+                        state.auth_framework.storage().as_ref(),
+                        client_id,
+                        &record,
+                        presented,
+                    )
+                    .await
+                }
+                None => false,
+            };
+            if authenticated {
+                Ok(ClientKind::Confidential)
+            } else {
+                Err(refusal("invalid_client", "Client authentication failed"))
+            }
+        }
+    }
 }
 
 /// Lifetime of a stored refresh token, and of the marker that records it was redeemed.
