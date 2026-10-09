@@ -46,6 +46,9 @@ pub struct ApiState {
     pub rate_limiter: Arc<DistributedRateLimiter>,
     #[cfg(feature = "enhanced-rbac")]
     pub authorization_service: Arc<crate::authorization_enhanced::AuthorizationService>,
+    /// Peer addresses of reverse proxies whose `X-Forwarded-For` the rate limiter may
+    /// believe. Empty by default: the connection's peer address is the client.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 impl ApiState {
@@ -67,6 +70,7 @@ impl ApiState {
             authorization_service: Arc::new(
                 crate::authorization_enhanced::AuthorizationService::new().await?,
             ),
+            trusted_proxies: Vec::new(),
         })
     }
 
@@ -86,6 +90,7 @@ impl ApiState {
             auth_framework,
             rate_limiter,
             authorization_service,
+            trusted_proxies: Vec::new(),
         }
     }
 }
