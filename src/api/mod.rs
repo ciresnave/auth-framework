@@ -49,6 +49,10 @@ pub struct ApiState {
     /// Peer addresses of reverse proxies whose `X-Forwarded-For` the rate limiter may
     /// believe. Empty by default: the connection's peer address is the client.
     pub trusted_proxies: Vec<std::net::IpAddr>,
+    /// Delivers email-verification tokens to the address being verified. When `None`,
+    /// verification tokens are generated but nobody can receive them, so email
+    /// verification cannot complete (see [`email_verification`]).
+    pub email_verification_sender: Option<Arc<dyn email_verification::EmailVerificationSender>>,
 }
 
 impl ApiState {
@@ -71,7 +75,18 @@ impl ApiState {
                 crate::authorization_enhanced::AuthorizationService::new().await?,
             ),
             trusted_proxies: Vec::new(),
+            email_verification_sender: None,
         })
+    }
+
+    /// Install the channel that delivers email-verification tokens to the address
+    /// being verified (typically an SMTP or transactional-email integration).
+    pub fn with_email_verification_sender(
+        mut self,
+        sender: Arc<dyn email_verification::EmailVerificationSender>,
+    ) -> Self {
+        self.email_verification_sender = Some(sender);
+        self
     }
 
     /// Build an [`ApiState`] with a pre-constructed authorization service.
@@ -91,6 +106,7 @@ impl ApiState {
             rate_limiter,
             authorization_service,
             trusted_proxies: Vec::new(),
+            email_verification_sender: None,
         }
     }
 }

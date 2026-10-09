@@ -151,6 +151,7 @@ pub struct ApiServer {
     config: ApiServerConfig,
     auth_framework: Arc<AuthFramework>,
     trusted_proxies: Vec<std::net::IpAddr>,
+    email_verification_sender: Option<Arc<dyn super::email_verification::EmailVerificationSender>>,
 }
 
 impl ApiServer {
@@ -160,6 +161,7 @@ impl ApiServer {
             config: ApiServerConfig::default(),
             auth_framework,
             trusted_proxies: Vec::new(),
+            email_verification_sender: None,
         }
     }
 
@@ -169,6 +171,7 @@ impl ApiServer {
             config,
             auth_framework,
             trusted_proxies: Vec::new(),
+            email_verification_sender: None,
         }
     }
 
@@ -181,10 +184,21 @@ impl ApiServer {
         self
     }
 
+    /// Install the channel that delivers email-verification tokens. Without one, the
+    /// verification endpoints cannot deliver anything and email verification cannot complete.
+    pub fn with_email_verification_sender(
+        mut self,
+        sender: Arc<dyn super::email_verification::EmailVerificationSender>,
+    ) -> Self {
+        self.email_verification_sender = Some(sender);
+        self
+    }
+
     /// Assemble the Axum [`Router`] with all route groups and middleware.
     pub async fn build_router(&self) -> crate::errors::Result<Router> {
         let mut state = ApiState::new(self.auth_framework.clone()).await?;
         state.trusted_proxies = self.trusted_proxies.clone();
+        state.email_verification_sender = self.email_verification_sender.clone();
 
         // Create nested router for API v1
         let api_v1 = Router::new()
