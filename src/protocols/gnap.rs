@@ -9202,6 +9202,127 @@ mod httpsig_proof_tests {
         assert!(svc.introspect_token(&token).await.unwrap().is_none());
     }
 
+    /// The headers of a key-rotation request (RFC 9635 section 7.3.1.1): `old` signs as `old-key`, `new_signer`
+    /// as `new-key`, covering the old signature and its input.
+    fn rotation_headers(
+        old: &Signer,
+        new_signer: &Signer,
+        body: &[u8],
+        token: &str,
+        nonce: &str,
+    ) -> Vec<(String, String)> {
+        let std = base64::engine::general_purpose::STANDARD;
+        let digest = super::super::gnap_httpsig::content_digest_header("sha-256", body).unwrap();
+        let auth = format!("GNAP {token}");
+        let created = chrono::Utc::now().timestamp();
+        let plain = "\"@method\" \"@target-uri\" \"content-digest\" \"authorization\"";
+        let lines = format!(
+            "\"@method\": POST
+\"@target-uri\": {URI}
+\"content-digest\": {digest}
+\"authorization\": {auth}
+"
+        );
+        let old_params = format!("({plain});created={created};nonce=\"o-{nonce}\";tag=\"gnap\"");
+        let old_sig = old
+            .pair
+            .sign(
+                &SystemRandom::new(),
+                format!("{lines}\"@signature-params\": {old_params}").as_bytes(),
+            )
+            .unwrap();
+        let old_b64 = std.encode(old_sig.as_ref());
+        let covered = format!(
+            "{plain} \"signature\";key=\"old-key\" \"signature-input\";key=\"old-key\""
+        );
+        let new_params =
+            format!("({covered});created={created};nonce=\"n-{nonce}\";tag=\"gnap-rotate\"");
+        let new_base = format!(
+            "{lines}\"signature\";key=\"old-key\": :{old_b64}:
+\"signature-input\";key=\"old-key\": {old_params}
+\"@signature-params\": {new_params}"
+        );
+        let new_sig = new_signer
+            .pair
+            .sign(&SystemRandom::new(), new_base.as_bytes())
+            .unwrap();
+        vec![
+            ("Content-Digest".to_string(), digest),
+            ("Authorization".to_string(), auth),
+            (
+                "Signature-Input".to_string(),
+                format!("old-key={old_params}, new-key={new_params}"),
+            ),
+            (
+                "Signature".to_string(),
+                format!("old-key=:{old_b64}:, new-key=:{}:", std.encode(new_sig.as_ref())),
+            ),
+        ]
+    }
+
+    #[tokio::test]
+    async fn an_httpsig_bound_token_rotates_its_key_when_both_keys_sign() {
+        let svc = service();
+        let (old, new_signer, stranger) = (signer(), signer(), signer());
+        let issued = issue(&svc, &old, &signed_headers(&old, "i-r", None), "httpsig")
+            .await
+            .unwrap();
+        let token = issued["access_token"]["value"].as_str().unwrap().to_string();
+        let body = serde_json::to_vec(&serde_json::json!({
+            "key": {"proof": "httpsig", "jwk": new_signer.jwk}
+        }))
+        .unwrap();
+        let rotate = |headers: Vec<(String, String)>, body: Vec<u8>| {
+            let (svc, token) = (&svc, token.clone());
+            async move {
+                let borrowed: Vec<(&str, &str)> =
+                    headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+                let proof = GnapProof {
+                    http_method: "POST",
+                    http_uri: URI,
+                    dpop_proof: None,
+                    expected_nonce: None,
+                    client_certificate_der: None,
+                    http_headers: &borrowed,
+                    http_body: &body,
+                };
+                svc.rotate_token_key_with_proof(&proof, &token).await
+            }
+        };
+        // Refutations: a request the new key did not sign, and one the old key did not sign, change nothing.
+        let forged_new = rotation_headers(&old, &stranger, &body, &token, "a");
+        let err = rotate(forged_new, body.clone()).await.unwrap_err().to_string();
+        assert!(err.contains("invalid_rotation"), "{err}");
+        let forged_old = rotation_headers(&stranger, &new_signer, &body, &token, "b");
+        let err = rotate(forged_old, body.clone()).await.unwrap_err().to_string();
+        assert!(err.contains("invalid_rotation"), "{err}");
+        assert!(svc.introspect_token(&token).await.unwrap().is_some());
+        // Positive control: both keys signing rotates, and the answer is a new token under the new key.
+        let good = rotation_headers(&old, &new_signer, &body, &token, "c");
+        let answer = rotate(good.clone(), body.clone())
+            .await
+            .unwrap_or_else(|e| panic!("both keys signing must rotate: {e}"));
+        let fresh = answer["value"].as_str().unwrap().to_string();
+        assert_ne!(fresh, token);
+        // A replay of the rotation is refused, and the old token is gone.
+        assert!(rotate(good, body).await.is_err());
+        assert!(svc.introspect_token(&token).await.unwrap().is_none());
+        // The new token is managed by the new key and no longer by the old one.
+        let dpop = DpopManager::new(SecureJwtValidator::new(SecureJwtConfig::default()).unwrap());
+        let revoke = |who: &Signer, nonce: &str| {
+            let headers = signed_headers(who, nonce, Some(&fresh));
+            let (svc, dpop, fresh) = (&svc, &dpop, fresh.clone());
+            async move {
+                let borrowed: Vec<(&str, &str)> =
+                    headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+                let proof = proof_of(&borrowed);
+                svc.revoke_token_with_proof(dpop, &proof, &fresh).await
+            }
+        };
+        assert!(revoke(&old, "r-1").await.is_err());
+        revoke(&new_signer, "r-2").await.unwrap();
+    }
+
     fn b64(bytes: &[u8]) -> String {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
     }
