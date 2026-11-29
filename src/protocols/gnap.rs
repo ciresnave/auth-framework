@@ -3113,9 +3113,9 @@ impl GnapService {
     /// Rotate an issued token and bind the replacement to a new key (RFC 9635 section 6.1.1).
     ///
     /// The request is the `jws` or `jwsd` rotation of `gnap_jws`: both keys prove, the old one over the new
-    /// key's value and the new one over the old signature. Only a token bound under `jws` or `jwsd` can
-    /// rotate its key (`key_rotation_not_supported` otherwise, since `dpop`, `httpsig` and `mtls` define no
-    /// two-proof form here); a bearer token cannot (`invalid_rotation`). Any failure leaves the token as it
+    /// key's value and the new one over the old signature. Only a token bound under `jws`, `jwsd` or
+    /// `httpsig` (`gnap-rotate`, section 7.3.1.1) can rotate its key (`key_rotation_not_supported` otherwise,
+    /// since `dpop` and `mtls` define no rotation); a bearer token cannot (`invalid_rotation`). Any failure leaves the token as it
     /// was. The message of every refusal starts with the RFC error code.
     pub async fn rotate_token_key_with_proof(
         &self,
@@ -3147,7 +3147,65 @@ impl GnapService {
             max_skew_secs: JWS_MAX_SKEW_SECS,
         };
         let invalid = |_| AuthError::validation(INVALID);
-        let (rotation, signed) = match method.as_str() {
+        let (new_jwk_value, signed) = match method.as_str() {
+            "httpsig" => {
+                // RFC 9635 section 7.3.1.1: the body names the new key, the old key signs the message
+                // (tag gnap) and the new key signs it again (tag gnap-rotate) over the old signature.
+                let body: serde_json::Value = serde_json::from_slice(proof.http_body)
+                    .map_err(|_| AuthError::validation(INVALID))?;
+                let key = body
+                    .get("key")
+                    .ok_or_else(|| AuthError::validation(INVALID))?;
+                // The proofing method of the new key must be the old key's (section 6.1.1).
+                let same_method = match key.get("proof") {
+                    Some(serde_json::Value::String(m)) => m == "httpsig",
+                    Some(object) => {
+                        object.get("method").and_then(|m| m.as_str()) == Some("httpsig")
+                    }
+                    None => false,
+                };
+                let new_jwk_value = key
+                    .get("jwk")
+                    .filter(|j| same_method && j.is_object())
+                    .cloned()
+                    .ok_or_else(|| AuthError::validation(INVALID))?;
+                let new_jwk: GnapJwk = serde_json::from_value(new_jwk_value.clone())
+                    .map_err(|_| AuthError::validation(INVALID))?;
+                let new_thumbprint =
+                    Self::jwk_thumbprint(&new_jwk).map_err(|_| AuthError::validation(INVALID))?;
+                let request = super::gnap_httpsig::HttpRequest {
+                    method: proof.http_method,
+                    target_uri: proof.http_uri,
+                    headers: proof.http_headers,
+                    body: proof.http_body,
+                };
+                let old_context = super::gnap_httpsig::GnapHttpsigContext {
+                    jwk: &old_jwk,
+                    proof_alg: None,
+                    content_digest_alg: None,
+                    bound_to_token: true,
+                    now,
+                    nonce_scope: &thumbprint,
+                };
+                let new_context = super::gnap_httpsig::GnapHttpsigContext {
+                    jwk: &new_jwk_value,
+                    nonce_scope: &new_thumbprint,
+                    ..old_context
+                };
+                let mut nonces = self
+                    .httpsig_nonces
+                    .lock()
+                    .map_err(|_| AuthError::validation(INVALID))?;
+                super::gnap_httpsig::verify_gnap_rotation(
+                    &request,
+                    &old_context,
+                    &new_context,
+                    &super::gnap_httpsig::HttpsigPolicy::default(),
+                    &mut nonces,
+                )
+                .map_err(|_| AuthError::validation(INVALID))?;
+                (new_jwk_value, None)
+            }
             "jwsd" => {
                 let detached = proof
                     .http_headers
@@ -3157,8 +3215,9 @@ impl GnapService {
                     .ok_or_else(|| AuthError::validation(INVALID))?;
                 (
                     super::gnap_jws::verify_detached_rotation(detached, &context)
-                        .map_err(invalid)?,
-                    detached,
+                        .map_err(invalid)?
+                        .new_jwk,
+                    Some(detached),
                 )
             }
             "jws" => {
@@ -3167,24 +3226,24 @@ impl GnapService {
                 (
                     super::gnap_jws::verify_attached_rotation(compact, &context)
                         .map_err(invalid)?
-                        .0,
-                    compact,
+                        .0
+                        .new_jwk,
+                    Some(compact),
                 )
             }
             _ => return Err(AuthError::validation(NOT_SUPPORTED)),
         };
-        let new_jwk: GnapJwk = serde_json::from_value(rotation.new_jwk.clone())
+        let new_jwk: GnapJwk = serde_json::from_value(new_jwk_value.clone())
             .map_err(|_| AuthError::validation(INVALID))?;
         let new_thumbprint =
             Self::jwk_thumbprint(&new_jwk).map_err(|_| AuthError::validation(INVALID))?;
-        self.remember_jws(&thumbprint, signed, now)
-            .map_err(|_| AuthError::validation(INVALID))?;
-        self.rotate_token_inner(
-            old_token_value,
-            None,
-            Some((new_thumbprint, rotation.new_jwk)),
-        )
-        .await
+        // `httpsig` has its nonce cache; the JWS forms remember the signature itself.
+        if let Some(signed) = signed {
+            self.remember_jws(&thumbprint, signed, now)
+                .map_err(|_| AuthError::validation(INVALID))?;
+        }
+        self.rotate_token_inner(old_token_value, None, Some((new_thumbprint, new_jwk_value)))
+            .await
     }
 
     /// Unit tests only: rotate without a proof. A bound token is refused unless its method is the test one.
@@ -9232,9 +9291,8 @@ mod httpsig_proof_tests {
             )
             .unwrap();
         let old_b64 = std.encode(old_sig.as_ref());
-        let covered = format!(
-            "{plain} \"signature\";key=\"old-key\" \"signature-input\";key=\"old-key\""
-        );
+        let covered =
+            format!("{plain} \"signature\";key=\"old-key\" \"signature-input\";key=\"old-key\"");
         let new_params =
             format!("({covered});created={created};nonce=\"n-{nonce}\";tag=\"gnap-rotate\"");
         let new_base = format!(
@@ -9255,7 +9313,10 @@ mod httpsig_proof_tests {
             ),
             (
                 "Signature".to_string(),
-                format!("old-key=:{old_b64}:, new-key=:{}:", std.encode(new_sig.as_ref())),
+                format!(
+                    "old-key=:{old_b64}:, new-key=:{}:",
+                    std.encode(new_sig.as_ref())
+                ),
             ),
         ]
     }
@@ -9267,7 +9328,10 @@ mod httpsig_proof_tests {
         let issued = issue(&svc, &old, &signed_headers(&old, "i-r", None), "httpsig")
             .await
             .unwrap();
-        let token = issued["access_token"]["value"].as_str().unwrap().to_string();
+        let token = issued["access_token"]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let body = serde_json::to_vec(&serde_json::json!({
             "key": {"proof": "httpsig", "jwk": new_signer.jwk}
         }))
@@ -9275,8 +9339,10 @@ mod httpsig_proof_tests {
         let rotate = |headers: Vec<(String, String)>, body: Vec<u8>| {
             let (svc, token) = (&svc, token.clone());
             async move {
-                let borrowed: Vec<(&str, &str)> =
-                    headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+                let borrowed: Vec<(&str, &str)> = headers
+                    .iter()
+                    .map(|(n, v)| (n.as_str(), v.as_str()))
+                    .collect();
                 let proof = GnapProof {
                     http_method: "POST",
                     http_uri: URI,
@@ -9291,10 +9357,16 @@ mod httpsig_proof_tests {
         };
         // Refutations: a request the new key did not sign, and one the old key did not sign, change nothing.
         let forged_new = rotation_headers(&old, &stranger, &body, &token, "a");
-        let err = rotate(forged_new, body.clone()).await.unwrap_err().to_string();
+        let err = rotate(forged_new, body.clone())
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("invalid_rotation"), "{err}");
         let forged_old = rotation_headers(&stranger, &new_signer, &body, &token, "b");
-        let err = rotate(forged_old, body.clone()).await.unwrap_err().to_string();
+        let err = rotate(forged_old, body.clone())
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("invalid_rotation"), "{err}");
         assert!(svc.introspect_token(&token).await.unwrap().is_some());
         // Positive control: both keys signing rotates, and the answer is a new token under the new key.
@@ -9313,8 +9385,10 @@ mod httpsig_proof_tests {
             let headers = signed_headers(who, nonce, Some(&fresh));
             let (svc, dpop, fresh) = (&svc, &dpop, fresh.clone());
             async move {
-                let borrowed: Vec<(&str, &str)> =
-                    headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+                let borrowed: Vec<(&str, &str)> = headers
+                    .iter()
+                    .map(|(n, v)| (n.as_str(), v.as_str()))
+                    .collect();
                 let proof = proof_of(&borrowed);
                 svc.revoke_token_with_proof(dpop, &proof, &fresh).await
             }

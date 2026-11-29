@@ -22,7 +22,7 @@ row says what blocks it. Version numbers are the PM's, so none appear here.
 
 | Row | What is left | Blocked by |
 |---|---|---|
-| G5 | key rotation; the HTTP routes for polling `too_fast`, PATCH and DELETE | polling `too_fast`, PATCH modify and DELETE grant are service methods on the day branch (`with_poll_wait_secs`, `modify_transaction_with_proof`, `delete_transaction_with_proof`); the surface lane adds the routes. The continue URI naming its transaction is PR #493 (the HTTP routes in the surface lane wait on it) |
+| G5 | the HTTP routes for polling `too_fast`, PATCH and DELETE | polling `too_fast`, PATCH modify and DELETE grant are service methods on the day branch (`with_poll_wait_secs`, `modify_transaction_with_proof`, `delete_transaction_with_proof`); the surface lane adds the routes. The continue URI naming its transaction is PR #493 (the HTTP routes in the surface lane wait on it) |
 | G1-G4, G6, G7, G10 | full RFC types, `httpsig` (G2 needs a crates.io check first; a new dependency is an ASK), interaction, policy and storage, HTTP routes | order of work, not an outside party |
 | KM2 | X25519 generation for JWE agreement keys | a `KeyStore` trait change: `LocalKey` is signing-only (design: `docs/KEY_AGREEMENT_DESIGN.md`) |
 | KM3 | OS keystore, then TPM/PKCS#11/KMS; a non-exportable key signing in place | no store sets `StoreCapabilities::signs_in_place` yet |
@@ -46,7 +46,7 @@ a row is **in** when leaving it open would leave a known defect, an unfinished R
 
 | # | Row | In the exit? | Why / what is left | PRs (unmeasured) |
 |---|---|---|---|---|
-| E1 | G5 rest | in | key rotation (RFC 9635 6.1.1) only: `Authorization: GNAP` parsing (7.2) and proved rotate/revoke already exist in `gnap_as_http.rs` (re-read 11-20); polling, PATCH, DELETE landed 11-20. **E1b (found by the E2 re-read; DONE 11-21 on the day branch):** `httpsig`, `jwsd` and `jws` are wired into the proof dispatch, so `dpop`, `mtls`, `httpsig`, `jwsd` and `jws` all verify end to end; what is left of E1 is key rotation only | 1-2 project |
+| E1 | G5 rest | in, **done in the 11-30 PR** | key rotation (RFC 9635 6.1.1) was built for `jws` and `jwsd` in #510 and for `httpsig` (`gnap-rotate`, 7.3.1.1) in the 11-30 PR; `dpop` and `mtls` define none. Earlier text of this row, kept for the record: key rotation only: `Authorization: GNAP` parsing (7.2) and proved rotate/revoke already exist in `gnap_as_http.rs` (re-read 11-20); polling, PATCH, DELETE landed 11-20. **E1b (found by the E2 re-read; DONE 11-21 on the day branch):** `httpsig`, `jwsd` and `jws` are wired into the proof dispatch, so `dpop`, `mtls`, `httpsig`, `jwsd` and `jws` all verify end to end; what was left of E1 was key rotation only | 1-2 project |
 | E2 | G1 rest | in | error object (3.6), `label`/`flags`, `client` and `user` by reference, `instance_id`; the re-read of `docs/GNAP_RFC9635_GAP.md` against the code is DONE (11-20, 13 rows corrected): what is left is making the service use the `gnap_wire.rs` types it still bypasses (`user`, `client` by reference, `class_id`, label echo) and return `GnapError` instead of `AuthError` strings | 1-2 project |
 | E3 | G4 rest | in | slices 2-3 (push delivery, user-code lookup and lockout) are built on `ac-g4-push`, PR day 11-22; still to build: redirect callback, `app`/`user_code_uri`, hints, `hash_method` beyond sha-256 | 1 + 1-2 access-control |
 | E4 | G7 routes | in | PATCH/DELETE/polling routes (after E1), RS-first (9.1); axum and actix | 1-2 surface |

@@ -13,7 +13,7 @@
 //!   covered when the request presents an access token; a `nonce`, when present, not seen before;
 //! * RFC 9530 `Content-Digest` with `sha-256` and `sha-512`.
 //!
-//! Not supported, and refused rather than guessed: component parameters (`sf`, `bs`, `key`, `req`, `tr`,
+//! Not supported, and refused rather than guessed: component parameters (`sf`, `bs`, `req`, `tr`, `key` on any component but `signature` and `signature-input`,
 //! `name`), `@request-target`, `@query-param`, `@status`, response signatures, HMAC (a GNAP key is a public
 //! key), `rsa-v1_5-sha256`, `ecdsa-secp256k1`. A key that is not a public JWK is refused.
 
@@ -899,7 +899,9 @@ pub fn verify_gnap_rotation(
     nonces: &mut NonceCache,
 ) -> Result<(VerifiedSignature, VerifiedSignature), HttpsigError> {
     if request.body.is_empty() {
-        return Err(violation("a rotation request carries the new key as content"));
+        return Err(violation(
+            "a rotation request carries the new key as content",
+        ));
     }
     // A rotation always manages a token, so `authorization` is covered by both signatures.
     let old = GnapHttpsigContext {
@@ -1064,7 +1066,10 @@ mod tests {
         };
         let entry = &parse_signatures(&request).unwrap()[0];
         let expected = "\"date\": Tue, 20 Apr 2021 02:07:55 GMT\n\"@method\": POST\n\"@path\": /foo\n\"@authority\": example.com\n\"content-type\": application/json\n\"content-length\": 18\n\"@signature-params\": (\"date\" \"@method\" \"@path\" \"@authority\" \"content-type\" \"content-length\");created=1618884473;keyid=\"test-key-ed25519\"";
-        assert_eq!(signature_base(&request, entry, &parse_signatures(&request).unwrap()).unwrap(), expected);
+        assert_eq!(
+            signature_base(&request, entry, &parse_signatures(&request).unwrap()).unwrap(),
+            expected
+        );
     }
 
     // ---- GNAP rules, with keys made here ----
@@ -1872,9 +1877,8 @@ mod tests {
         let lines = format!(
             "\"@method\": POST\n\"@target-uri\": {URI}\n\"content-digest\": {digest}\n\"authorization\": {auth}\n"
         );
-        let old_params = format!(
-            "({plain});created={NOW};keyid=\"gnap-ec\";nonce=\"n-old\";tag=\"gnap\""
-        );
+        let old_params =
+            format!("({plain});created={NOW};keyid=\"gnap-ec\";nonce=\"n-old\";tag=\"gnap\"");
         let old_sig = old
             .pair
             .sign(
@@ -1912,7 +1916,10 @@ mod tests {
         ));
         headers.push((
             "Signature".to_string(),
-            format!("old-key=:{old_b64}:, new-key=:{}:", STD.encode(new_sig.as_ref())),
+            format!(
+                "old-key=:{old_b64}:, new-key=:{}:",
+                STD.encode(new_sig.as_ref())
+            ),
         ));
         headers
     }
