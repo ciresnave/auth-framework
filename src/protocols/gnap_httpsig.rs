@@ -806,6 +806,19 @@ pub fn verify_gnap_request(
     })
 }
 
+/// Verify a GNAP key-rotation request signed with `httpsig` (RFC 9635 section 7.3.1.1): the message carries a
+/// `tag="gnap"` signature by the old key and a `tag="gnap-rotate"` signature by the new key that covers the
+/// old signature and its parameters. Both must verify before either is trusted.
+pub fn verify_gnap_rotation(
+    _request: &HttpRequest<'_>,
+    _old: &GnapHttpsigContext<'_>,
+    _new: &GnapHttpsigContext<'_>,
+    _policy: &HttpsigPolicy,
+    _nonces: &mut NonceCache,
+) -> Result<(VerifiedSignature, VerifiedSignature), HttpsigError> {
+    Err(violation("key rotation is not implemented"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1731,5 +1744,154 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got.algorithm, HttpsigAlgorithm::Ed25519);
+    }
+
+    // ---- key rotation (RFC 9635 section 7.3.1.1) ----
+
+    const TOKEN: &str = "tok-1";
+
+    /// A rotation request: the old key signs as `old-key` (tag gnap), the new key as `new-key` (tag
+    /// `new_tag`), covering the old signature and its input when `bind` is true.
+    fn rotation_headers(
+        old: &Signer,
+        new_signer: &Signer,
+        body: &[u8],
+        bind: bool,
+        new_tag: &str,
+    ) -> Vec<(String, String)> {
+        let digest = content_digest_header("sha-256", body).unwrap();
+        let auth = format!("GNAP {TOKEN}");
+        let base_headers = vec![
+            ("Content-Digest".to_string(), digest.clone()),
+            ("Authorization".to_string(), auth.clone()),
+        ];
+        let plain = "\"@method\" \"@target-uri\" \"content-digest\" \"authorization\"";
+        let lines = format!(
+            "\"@method\": POST\n\"@target-uri\": {URI}\n\"content-digest\": {digest}\n\"authorization\": {auth}\n"
+        );
+        let old_params = format!(
+            "({plain});created={NOW};keyid=\"gnap-ec\";nonce=\"n-old\";tag=\"gnap\""
+        );
+        let old_sig = old
+            .pair
+            .sign(
+                &SystemRandom::new(),
+                format!("{lines}\"@signature-params\": {old_params}").as_bytes(),
+            )
+            .unwrap();
+        let old_b64 = STD.encode(old_sig.as_ref());
+        let (covered, extra) = if bind {
+            (
+                format!(
+                    "{plain} \"signature\";key=\"old-key\" \"signature-input\";key=\"old-key\""
+                ),
+                format!(
+                    "\"signature\";key=\"old-key\": :{old_b64}:\n\"signature-input\";key=\"old-key\": {old_params}\n"
+                ),
+            )
+        } else {
+            (plain.to_string(), String::new())
+        };
+        let new_params = format!(
+            "({covered});created={NOW};keyid=\"gnap-ec\";nonce=\"n-new\";tag=\"{new_tag}\""
+        );
+        let new_sig = new_signer
+            .pair
+            .sign(
+                &SystemRandom::new(),
+                format!("{lines}{extra}\"@signature-params\": {new_params}").as_bytes(),
+            )
+            .unwrap();
+        let mut headers = base_headers;
+        headers.push((
+            "Signature-Input".to_string(),
+            format!("old-key={old_params}, new-key={new_params}"),
+        ));
+        headers.push((
+            "Signature".to_string(),
+            format!("old-key=:{old_b64}:, new-key=:{}:", STD.encode(new_sig.as_ref())),
+        ));
+        headers
+    }
+
+    fn rotate(
+        old: &Signer,
+        new_signer: &Signer,
+        headers: &[(String, String)],
+        body: &[u8],
+        nonces: &mut NonceCache,
+    ) -> Result<(VerifiedSignature, VerifiedSignature), HttpsigError> {
+        let borrowed: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        let request = HttpRequest {
+            method: "POST",
+            target_uri: URI,
+            headers: &borrowed,
+            body,
+        };
+        fn ctx<'a>(signer: &'a Signer, scope: &'a str) -> GnapHttpsigContext<'a> {
+            GnapHttpsigContext {
+                jwk: &signer.jwk,
+                proof_alg: None,
+                content_digest_alg: None,
+                bound_to_token: true,
+                now: NOW,
+                nonce_scope: scope,
+            }
+        }
+        verify_gnap_rotation(
+            &request,
+            &ctx(old, "old"),
+            &ctx(new_signer, "new"),
+            &HttpsigPolicy::default(),
+            nonces,
+        )
+    }
+
+    const ROTATE_BODY: &[u8] = b"{\"key\":{\"proof\":\"httpsig\"}}";
+
+    #[test]
+    fn a_rotation_signed_by_both_keys_and_binding_the_old_signature_verifies() {
+        let (old, new_signer) = (signer(), signer());
+        let headers = rotation_headers(&old, &new_signer, ROTATE_BODY, true, "gnap-rotate");
+        let (first, second) =
+            rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut cache()).unwrap();
+        assert_eq!(first.label, "old-key");
+        assert_eq!(second.label, "new-key");
+        assert!(second.covered.contains(&"signature".to_string()));
+    }
+
+    #[test]
+    fn a_rotation_is_refused_when_the_new_signature_does_not_cover_the_old_one() {
+        let (old, new_signer) = (signer(), signer());
+        // Control: the same request, bound, verifies (the test above); unbound it must not.
+        let headers = rotation_headers(&old, &new_signer, ROTATE_BODY, false, "gnap-rotate");
+        assert!(rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut cache()).is_err());
+    }
+
+    #[test]
+    fn a_rotation_is_refused_without_the_gnap_rotate_tag_or_the_right_keys() {
+        let (old, new_signer, stranger) = (signer(), signer(), signer());
+        let wrong_tag = rotation_headers(&old, &new_signer, ROTATE_BODY, true, "gnap");
+        assert!(rotate(&old, &new_signer, &wrong_tag, ROTATE_BODY, &mut cache()).is_err());
+        // The old key's signature made by someone else, and the new one made by the old key, both fail.
+        let forged_old = rotation_headers(&stranger, &new_signer, ROTATE_BODY, true, "gnap-rotate");
+        assert!(rotate(&old, &new_signer, &forged_old, ROTATE_BODY, &mut cache()).is_err());
+        let same_key = rotation_headers(&old, &old, ROTATE_BODY, true, "gnap-rotate");
+        assert!(rotate(&old, &new_signer, &same_key, ROTATE_BODY, &mut cache()).is_err());
+    }
+
+    #[test]
+    fn a_rotation_request_cannot_be_replayed() {
+        let (old, new_signer) = (signer(), signer());
+        let headers = rotation_headers(&old, &new_signer, ROTATE_BODY, true, "gnap-rotate");
+        let mut nonces = cache();
+        rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut nonces).unwrap();
+        assert_eq!(
+            rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut nonces).unwrap_err(),
+            HttpsigError::NonceReplayed
+        );
     }
 }
