@@ -330,6 +330,8 @@ main() {
     print_info "Detecting platform..."
     TARGET=$(detect_platform)
     print_success "Detected platform: $TARGET"
+    # detect_platform runs in a $(...) subshell, so its OS never reaches here; the OS is the first part of TARGET.
+    OS="${TARGET%%-*}"
     
     # Get latest version
     print_info "Fetching latest version..."

@@ -28,8 +28,8 @@ use crate::protocols::gnap_store::{
     InMemoryTransactionStore, is_valid_manage_secret,
 };
 use crate::protocols::gnap_wire::{
-    GnapAccess, GnapAccessObject, GnapAccessTokenRequest, GnapAccessTokenRequests, GnapUserRef,
-    validate_access_token_requests_with_flags,
+    GnapAccess, GnapAccessObject, GnapAccessTokenRequest, GnapAccessTokenRequests, GnapError,
+    GnapErrorCode, GnapUserRef, validate_access_token_requests_with_flags,
 };
 use crate::server::security::dpop::DpopManager;
 use async_trait::async_trait;
@@ -147,12 +147,17 @@ pub struct GnapSubjectRequest {
     pub sub_ids: Vec<serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GnapClientInfo {
     /// Client key in JWK format for cryptographic binding
     pub key: Option<GnapClientKey>,
     /// Client display information
     pub display: Option<GnapClientDisplay>,
+    /// The class of software the instance runs (RFC 9635 section 2.3 `class_id`): an identifier the client
+    /// developer chose for it. A claim by the client: the AS stores it for its policy and never treats it as
+    /// an identity (section 11.15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_id: Option<String>,
 }
 
 /// Client key with proof method (draft §7.1)
@@ -322,6 +327,7 @@ impl GnapTransactionRequestBuilder {
     /// Set client info from a key and proof method.
     pub fn client_key(mut self, jwk: GnapJwk, proof: impl Into<String>) -> Self {
         self.client = Some(GnapClientInfo {
+            class_id: None,
             key: Some(GnapClientKey {
                 proof: proof.into(),
                 jwk: Some(jwk),
@@ -336,6 +342,7 @@ impl GnapTransactionRequestBuilder {
     /// Set client info from a certificate (base64 DER), proved with `mtls`.
     pub fn client_key_cert(mut self, cert_der_base64: impl Into<String>) -> Self {
         self.client = Some(GnapClientInfo {
+            class_id: None,
             key: Some(GnapClientKey {
                 proof: "mtls".to_string(),
                 jwk: None,
@@ -350,6 +357,7 @@ impl GnapTransactionRequestBuilder {
     /// Set client info from a certificate's SHA-256 thumbprint (base64url), proved with `mtls`.
     pub fn client_key_cert_s256(mut self, thumbprint: impl Into<String>) -> Self {
         self.client = Some(GnapClientInfo {
+            class_id: None,
             key: Some(GnapClientKey {
                 proof: "mtls".to_string(),
                 jwk: None,
@@ -949,7 +957,12 @@ impl GnapService {
             .consents
             .revoke(consent_id, now)
             .await?
-            .ok_or_else(|| AuthError::validation("Consent not found"))?;
+            .ok_or_else(|| {
+                AuthError::from(GnapError::new(
+                    GnapErrorCode::InvalidRequest,
+                    "Consent not found",
+                ))
+            })?;
         self.issued_tokens
             .remove_for_transaction(&consent.transaction_id)
             .await?;
@@ -1013,7 +1026,12 @@ impl GnapService {
         let thumbprint = info
             .public
             .as_ref()
-            .ok_or_else(|| AuthError::validation("a key with no public half has no GNAP grants"))?
+            .ok_or_else(|| {
+                AuthError::from(GnapError::new(
+                    GnapErrorCode::InvalidRequest,
+                    "a key with no public half has no GNAP grants",
+                ))
+            })?
             .thumbprint()?;
         crate::keys::revoke(store, kid).await?;
         self.revoke_client_key(&thumbprint).await
@@ -1036,15 +1054,17 @@ impl GnapService {
         .filter(|g| **g)
         .count();
         if given != 1 {
-            return Err(AuthError::validation(
+            return Err(AuthError::from(GnapError::new(
+                GnapErrorCode::InvalidRequest,
                 "GNAP client key needs exactly one of jwk, cert and cert#S256",
-            ));
+            )));
         }
         let is_cert = key.jwk.is_none();
         if is_cert != (key.proof == "mtls") && key.proof != "test" {
-            return Err(AuthError::validation(
+            return Err(AuthError::from(GnapError::new(
+                GnapErrorCode::InvalidRequest,
                 "GNAP certificate keys use the mtls proof method, and mtls needs a certificate key",
-            ));
+            )));
         }
         if let Some(jwk) = &key.jwk {
             Self::validate_jwk_fields(jwk)?;
@@ -1054,19 +1074,34 @@ impl GnapService {
             use sha2::Digest;
             let der = base64::engine::general_purpose::STANDARD
                 .decode(cert)
-                .map_err(|_| AuthError::validation("GNAP cert is not base64"))?;
-            x509_parser::parse_x509_certificate(&der)
-                .map_err(|_| AuthError::validation("GNAP cert is not an X.509 certificate"))?;
+                .map_err(|_| {
+                    AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidRequest,
+                        "GNAP cert is not base64",
+                    ))
+                })?;
+            x509_parser::parse_x509_certificate(&der).map_err(|_| {
+                AuthError::from(GnapError::new(
+                    GnapErrorCode::InvalidRequest,
+                    "GNAP cert is not an X.509 certificate",
+                ))
+            })?;
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&der))
         } else {
             let given = key.cert_s256.as_deref().unwrap_or_default();
             let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .decode(given)
-                .map_err(|_| AuthError::validation("GNAP cert#S256 is not base64url"))?;
+                .map_err(|_| {
+                    AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidRequest,
+                        "GNAP cert#S256 is not base64url",
+                    ))
+                })?;
             if raw.len() != 32 {
-                return Err(AuthError::validation(
+                return Err(AuthError::from(GnapError::new(
+                    GnapErrorCode::InvalidRequest,
                     "GNAP cert#S256 is not a SHA-256 thumbprint",
-                ));
+                )));
             }
             // Re-encode so a non-canonical spelling cannot bind a second identifier.
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw)
@@ -1095,8 +1130,9 @@ impl GnapService {
                 format!(r#"{{"crv":"{crv}","kty":"OKP","x":"{x}"}}"#)
             }
             other => {
-                return Err(AuthError::validation(format!(
-                    "Unsupported JWK key type: {other}"
+                return Err(AuthError::from(GnapError::new(
+                    GnapErrorCode::InvalidRequest,
+                    format!("Unsupported JWK key type: {other}"),
                 )));
             }
         };
@@ -1118,16 +1154,27 @@ impl GnapService {
             "EC" => {
                 let crv = jwk.crv.as_deref().unwrap_or("P-256");
                 if crv != "P-256" {
-                    return Err(AuthError::validation(format!(
-                        "Unsupported EC curve for GNAP: {crv}"
+                    return Err(AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidRequest,
+                        format!("Unsupported EC curve for GNAP: {crv}"),
                     )));
                 }
                 let x = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(jwk.x.as_deref().unwrap_or(""))
-                    .map_err(|e| AuthError::validation(format!("Invalid JWK x: {e}")))?;
+                    .map_err(|e| {
+                        AuthError::from(GnapError::new(
+                            GnapErrorCode::InvalidRequest,
+                            format!("Invalid JWK x: {e}"),
+                        ))
+                    })?;
                 let y = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(jwk.y.as_deref().unwrap_or(""))
-                    .map_err(|e| AuthError::validation(format!("Invalid JWK y: {e}")))?;
+                    .map_err(|e| {
+                        AuthError::from(GnapError::new(
+                            GnapErrorCode::InvalidRequest,
+                            format!("Invalid JWK y: {e}"),
+                        ))
+                    })?;
 
                 // Uncompressed point: 0x04 || x || y
                 let mut pk_bytes = Vec::with_capacity(1 + x.len() + y.len());
@@ -1140,16 +1187,29 @@ impl GnapService {
                     &pk_bytes,
                 );
                 key.verify(message, signature).map_err(|_| {
-                    AuthError::validation("GNAP client key signature verification failed (ES256)")
+                    AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidClient,
+                        "GNAP client key signature verification failed (ES256)",
+                    ))
                 })
             }
             "RSA" => {
                 let n = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(jwk.n.as_deref().unwrap_or(""))
-                    .map_err(|e| AuthError::validation(format!("Invalid JWK n: {e}")))?;
+                    .map_err(|e| {
+                        AuthError::from(GnapError::new(
+                            GnapErrorCode::InvalidRequest,
+                            format!("Invalid JWK n: {e}"),
+                        ))
+                    })?;
                 let e = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(jwk.e.as_deref().unwrap_or(""))
-                    .map_err(|e| AuthError::validation(format!("Invalid JWK e: {e}")))?;
+                    .map_err(|e| {
+                        AuthError::from(GnapError::new(
+                            GnapErrorCode::InvalidRequest,
+                            format!("Invalid JWK e: {e}"),
+                        ))
+                    })?;
 
                 // DER-encode the RSA public key (PKCS#1)
                 let pk_der = Self::encode_rsa_public_key_der(&n, &e);
@@ -1159,11 +1219,15 @@ impl GnapService {
                     &pk_der,
                 );
                 key.verify(message, signature).map_err(|_| {
-                    AuthError::validation("GNAP client key signature verification failed (RS256)")
+                    AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidClient,
+                        "GNAP client key signature verification failed (RS256)",
+                    ))
                 })
             }
-            other => Err(AuthError::validation(format!(
-                "Unsupported JWK key type for signature: {other}"
+            other => Err(AuthError::from(GnapError::new(
+                GnapErrorCode::InvalidRequest,
+                format!("Unsupported JWK key type for signature: {other}"),
             ))),
         }
     }
@@ -1292,26 +1356,32 @@ impl GnapService {
         match jwk.kty.as_str() {
             "EC" => {
                 if jwk.x.is_none() || jwk.y.is_none() {
-                    return Err(AuthError::validation(
+                    return Err(AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidRequest,
                         "EC JWK must include x and y coordinates",
-                    ));
+                    )));
                 }
             }
             "RSA" => {
                 if jwk.n.is_none() || jwk.e.is_none() {
-                    return Err(AuthError::validation(
+                    return Err(AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidRequest,
                         "RSA JWK must include n and e components",
-                    ));
+                    )));
                 }
             }
             "OKP" => {
                 if jwk.x.is_none() {
-                    return Err(AuthError::validation("OKP JWK must include x coordinate"));
+                    return Err(AuthError::from(GnapError::new(
+                        GnapErrorCode::InvalidRequest,
+                        "OKP JWK must include x coordinate",
+                    )));
                 }
             }
             other => {
-                return Err(AuthError::validation(format!(
-                    "Unsupported JWK key type: {other}"
+                return Err(AuthError::from(GnapError::new(
+                    GnapErrorCode::InvalidRequest,
+                    format!("Unsupported JWK key type: {other}"),
                 )));
             }
         }
@@ -1768,7 +1838,7 @@ impl GnapService {
             && HashMethod::from_name(Some(name)).is_err()
         {
             return Err(AuthError::validation(format!(
-                "interact.finish.hash_method {name} is not supported: this server computes sha-256, sha-384 and sha-512"
+                "interact.finish.hash_method {name} is not supported: this server computes sha-256, sha-384, sha-512, sha3-256 and sha3-512"
             )));
         }
         let parsed = FinishRequest::parse(&serde_json::json!({
@@ -3555,6 +3625,7 @@ mod tests {
 
     fn test_client_info(jwk: GnapJwk) -> GnapClientInfo {
         GnapClientInfo {
+            class_id: None,
             key: Some(GnapClientKey {
                 proof: "test".to_string(),
                 jwk: Some(jwk),
@@ -3658,6 +3729,7 @@ mod tests {
     #[test]
     fn test_validate_client_key_no_key() {
         let client = Some(GnapClientInfo {
+            class_id: None,
             key: None,
             display: None,
         });
@@ -3668,6 +3740,7 @@ mod tests {
     #[test]
     fn test_validate_client_key_invalid_proof_method() {
         let client = Some(GnapClientInfo {
+            class_id: None,
             key: Some(GnapClientKey {
                 proof: "invalid_method".to_string(),
                 jwk: Some(test_ec_jwk()),
@@ -4726,6 +4799,147 @@ mod tests {
         assert!(err.contains(INVALID_CONTINUATION), "{err}");
         assert_eq!(service.transactions.count().await.unwrap(), 0);
         assert!(service.finalize_transaction(&id).await.is_err());
+    }
+
+    /// RFC 9635 section 3.6: a refusal the service makes about a client's key material is a typed `GnapError`
+    /// (a registered code), not a bare string the AS layer has to guess a code for.
+    #[test]
+    fn section_3_6_key_material_refusals_are_typed_errors() {
+        use crate::protocols::gnap_wire::{GnapError, GnapErrorCode};
+        let code = |e: AuthError| {
+            GnapError::from_service_message(&e.to_string().replace("Validation error: ", ""))
+                .map(|g| g.code)
+        };
+        // no key format, and two key formats
+        let none = GnapClientKey {
+            proof: "mtls".into(),
+            jwk: None,
+            cert: None,
+            cert_s256: None,
+        };
+        assert_eq!(
+            code(GnapService::key_binding(&none).unwrap_err()),
+            Some(GnapErrorCode::InvalidRequest)
+        );
+        // a certificate that is not base64
+        let bad_cert = GnapClientKey {
+            cert: Some("!!not base64!!".into()),
+            ..none
+        };
+        assert_eq!(
+            code(GnapService::key_binding(&bad_cert).unwrap_err()),
+            Some(GnapErrorCode::InvalidRequest)
+        );
+        // a JWK with no coordinates
+        let mut jwk = test_ec_jwk();
+        jwk.x = None;
+        assert_eq!(
+            code(GnapService::validate_jwk_fields(&jwk).unwrap_err()),
+            Some(GnapErrorCode::InvalidRequest)
+        );
+        // control: a whole JWK passes
+        assert!(GnapService::validate_jwk_fields(&test_ec_jwk()).is_ok());
+    }
+
+    /// Every registered code survives the trip through `AuthError`: what the service raises is what the AS layer
+    /// reads back, with its description.
+    #[test]
+    fn a_gnap_error_survives_the_trip_through_auth_error() {
+        use crate::protocols::gnap_wire::{GnapError, GnapErrorCode};
+        for code in [
+            GnapErrorCode::InvalidRequest,
+            GnapErrorCode::InvalidClient,
+            GnapErrorCode::InvalidInteraction,
+            GnapErrorCode::InvalidFlag,
+            GnapErrorCode::InvalidRotation,
+            GnapErrorCode::KeyRotationNotSupported,
+            GnapErrorCode::InvalidContinuation,
+            GnapErrorCode::UserDenied,
+            GnapErrorCode::RequestDenied,
+            GnapErrorCode::UnknownUser,
+            GnapErrorCode::UnknownInteraction,
+            GnapErrorCode::TooFast,
+            GnapErrorCode::TooManyAttempts,
+        ] {
+            let sent = GnapError::new(code.clone(), "a description");
+            let raised: AuthError = sent.clone().into();
+            let AuthError::Validation { message } = &raised else {
+                panic!("{raised:?}");
+            };
+            assert_eq!(GnapError::from_service_message(message), Some(sent));
+        }
+    }
+
+    /// RFC 9635 section 2.3: the `class_id` a client names is carried to the stored transaction for the policy. It is
+    /// a claim, not an identity (11.15): a request that names a class and no key is still refused.
+    #[tokio::test]
+    async fn section_2_3_class_id_is_carried_and_proves_nothing() {
+        let service = test_service();
+        let mut req = GnapTransactionRequest::builder()
+            .client(test_client_info(test_ec_jwk()))
+            .subject_formats(vec!["opaque".into()])
+            .build();
+        req.client.as_mut().unwrap().class_id = Some("web-app-7".into());
+        req.interact = Some(GnapInteractionRequirements {
+            start: vec!["redirect".to_string()],
+            finish: None,
+            hints: None,
+        });
+        let wire = serde_json::to_value(&req).unwrap();
+        assert_eq!(wire["client"]["class_id"], "web-app-7");
+        let back: GnapTransactionRequest = serde_json::from_value(wire).unwrap();
+        service.handle_transaction(back).await.unwrap();
+        let stored = service.test_first_txn().await;
+        assert_eq!(
+            stored.request.client.unwrap().class_id.as_deref(),
+            Some("web-app-7")
+        );
+        // no key: a class is no substitute
+        let mut keyless = GnapTransactionRequest::builder()
+            .subject_formats(vec!["opaque".into()])
+            .build();
+        keyless.client = Some(GnapClientInfo {
+            class_id: Some("web-app-7".into()),
+            ..GnapClientInfo::default()
+        });
+        assert!(service.handle_transaction(keyless).await.is_err());
+    }
+
+    /// RFC 9635 section 7.1 (decision of 2026-11-28): `cert` and `cert#S256` are key formats for the `mtls` proof
+    /// method only. A certificate key's id is `x5t#S256:` and its SHA-256 digest; no other proof method takes one, and `mtls`
+    /// takes nothing else.
+    #[test]
+    fn section_7_1_certificate_keys_are_for_mtls_only() {
+        use base64::Engine;
+        let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let cert_key = |proof: &str| GnapClientKey {
+            proof: proof.into(),
+            jwk: None,
+            cert: None,
+            cert_s256: Some(digest.clone()),
+        };
+        assert_eq!(
+            GnapService::key_binding(&cert_key("mtls")).unwrap(),
+            format!("x5t#S256:{digest}")
+        );
+        for proof in ["httpsig", "jws", "jwsd", "dpop"] {
+            let e = GnapService::key_binding(&cert_key(proof)).unwrap_err();
+            assert!(e.to_string().contains("invalid_request"), "{proof}: {e}");
+        }
+        let jwk_key = GnapClientKey {
+            proof: "mtls".into(),
+            jwk: Some(test_ec_jwk()),
+            cert: None,
+            cert_s256: None,
+        };
+        let e = GnapService::key_binding(&jwk_key).unwrap_err();
+        assert!(e.to_string().contains("invalid_request"), "{e}");
+        // control: the same JWK key under a JWK-based method is fine
+        let ok = GnapClientKey {
+            proof: "httpsig".into(),
+            ..jwk_key
+        };
+        assert!(GnapService::key_binding(&ok).is_ok());
     }
 
     #[test]
@@ -6965,6 +7179,7 @@ mod proof_verification_tests {
             "dpop", "test", "httpsig", "jwsd", "jws", "", "DPOP", "none", "bogus",
         ] {
             let client = Some(GnapClientInfo {
+                class_id: None,
                 key: Some(GnapClientKey {
                     proof: method.to_string(),
                     jwk: Some(key.jwk.clone()),
@@ -7010,6 +7225,7 @@ mod proof_verification_tests {
         let key = client_key();
         for method in ["dpop", "httpsig", "jws"] {
             let client = Some(GnapClientInfo {
+                class_id: None,
                 key: Some(GnapClientKey {
                     proof: method.to_string(),
                     jwk: Some(key.jwk.clone()),
@@ -7639,6 +7855,7 @@ mod proof_verification_tests {
         let (_, std, s256) = certificate();
         let key = |proof: &str, jwk: bool, cert: Option<&str>, s: Option<&str>| {
             Some(GnapClientInfo {
+                class_id: None,
                 key: Some(GnapClientKey {
                     proof: proof.to_string(),
                     jwk: jwk.then(|| client_key().jwk),
@@ -7677,6 +7894,7 @@ mod proof_verification_tests {
         padded.push('=');
         let key = |s: &str| {
             Some(GnapClientInfo {
+                class_id: None,
                 key: Some(GnapClientKey {
                     proof: "mtls".to_string(),
                     jwk: None,
@@ -7955,6 +8173,8 @@ mod proof_verification_tests {
             ("sha-256", HashMethod::Sha256),
             ("sha-384", HashMethod::Sha384),
             ("sha-512", HashMethod::Sha512),
+            ("sha3-256", HashMethod::Sha3_256),
+            ("sha3-512", HashMethod::Sha3_512),
         ] {
             let (svc, dpop, key) = (service(), manager(), client_key());
             let interact = json!({
@@ -7983,6 +8203,8 @@ mod proof_verification_tests {
                     HashMethod::Sha256 => 43,
                     HashMethod::Sha384 => 64,
                     HashMethod::Sha512 => 86,
+                    HashMethod::Sha3_256 => 43,
+                    HashMethod::Sha3_512 => 86,
                 }
             );
         }
@@ -7991,7 +8213,7 @@ mod proof_verification_tests {
     #[tokio::test]
     async fn a_hash_method_the_server_does_not_honour_is_refused_not_ignored() {
         let (svc, dpop, key) = (service(), manager(), client_key());
-        for (n, name) in ["sha3-512", "md5", "SHA-256"].into_iter().enumerate() {
+        for (n, name) in ["sha3-224", "md5", "SHA-256"].into_iter().enumerate() {
             let interact = json!({
                 "start": ["redirect"],
                 "finish": {"method": "redirect", "uri": "https://client.test/cb", "nonce": "n", "hash_method": name},
@@ -8451,6 +8673,7 @@ mod hardening_tests {
 
     fn keyed() -> Option<GnapClientInfo> {
         Some(GnapClientInfo {
+            class_id: None,
             key: Some(GnapClientKey {
                 proof: "test".to_string(),
                 jwk: Some(jwk()),
@@ -8622,6 +8845,7 @@ mod hardening_tests {
         for client in [
             None,
             Some(GnapClientInfo {
+                class_id: None,
                 key: None,
                 display: None,
             }),

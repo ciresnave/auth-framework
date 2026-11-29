@@ -8,7 +8,16 @@ $REPO = 'ciresnave/auth-framework'
 # The release publishes auth-framework-windows-x86_64.zip (server) and auth-framework-admin-windows-x86_64.zip, each
 # holding <archive name>.exe; there is no version in the asset name and no ARM64 build.
 $BINARY_NAME = 'auth-framework'
-$INSTALL_DIR = "${env:ProgramFiles}\AuthFramework"
+# Administrators install machine-wide; anyone else installs under their own profile (no admin rights needed).
+$IS_ADMIN = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($IS_ADMIN) {
+    $INSTALL_DIR = "${env:ProgramFiles}\AuthFramework"
+    $PATH_SCOPE = 'Machine'
+}
+else {
+    $INSTALL_DIR = "${env:LOCALAPPDATA}\Programs\AuthFramework"
+    $PATH_SCOPE = 'User'
+}
 $CONFIG_DIR = "${env:USERPROFILE}\.config\authframework"
 $TEMP_DIR = "${env:TEMP}\authframework-install"
 
@@ -123,6 +132,23 @@ function Download-And-Install {
                 throw
             }
             
+            # Verify against the published .sha256 (same as install.sh)
+            $sumPath = "${archivePath}.sha256"
+            try {
+                Invoke-WebRequest -Uri "${baseUrl}/${stem}.zip.sha256" -OutFile $sumPath -UseBasicParsing
+                # The Windows .sha256 is CertUtil output (a header line, then the hash), so take the first 64-hex token
+                $expected = ([regex]::Match((Get-Content -Path $sumPath -Raw), '(?i)[0-9a-f]{64}').Value).ToLower()
+                if (-not $expected) { throw "No SHA256 found in ${stem}.zip.sha256" }
+                $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLower()
+                if ($expected -ne $actual) {
+                    throw "Checksum mismatch for ${stem}.zip (expected $expected, got $actual)"
+                }
+                Write-Success "Checksum verified for ${stem}.zip"
+            }
+            catch [System.Net.WebException], [Microsoft.PowerShell.Commands.HttpResponseException] {
+                Write-Warning "No checksum published for ${stem}.zip; not verified"
+            }
+            
             Write-Info "Extracting ${stem}.zip..."
             Expand-Archive -Path $archivePath -DestinationPath $TEMP_DIR -Force
             
@@ -135,13 +161,13 @@ function Download-And-Install {
         }
         
         # Add to PATH if not already present
-        $currentPath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $currentPath = [Environment]::GetEnvironmentVariable('Path', $PATH_SCOPE)
         if ($currentPath -notlike "*$INSTALL_DIR*") {
-            Write-Info "Adding ${INSTALL_DIR} to system PATH..."
+            Write-Info "Adding ${INSTALL_DIR} to the $PATH_SCOPE PATH..."
             [Environment]::SetEnvironmentVariable(
                 'Path',
                 "$currentPath;$INSTALL_DIR",
-                'Machine'
+                $PATH_SCOPE
             )
             Write-Success 'Added to PATH (restart terminal to use)'
         }
@@ -339,9 +365,9 @@ function Main {
     Write-Host ''
     
     # Check if running as administrator
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $isAdmin = $IS_ADMIN
     if (-not $isAdmin) {
-        Write-Warning 'Not running as Administrator - some features may be unavailable'
+        Write-Warning "Not running as Administrator: installing for this user under ${INSTALL_DIR}; the Windows Service and Firewall steps are skipped"
         Write-Info 'For full functionality, run: Start-Process powershell -Verb RunAs'
         Write-Host ''
     }
