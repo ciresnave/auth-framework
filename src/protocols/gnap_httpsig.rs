@@ -309,6 +309,8 @@ impl PublicKey {
 struct SignatureEntry {
     label: String,
     components: Vec<String>,
+    /// Each covered component with its `key` parameter (only `signature` and `signature-input` take one).
+    covered: Vec<(String, Option<String>)>,
     /// The inner list with its parameters, serialized (RFC 9421 section 2.3).
     params_line: String,
     params: Vec<(String, sfv::BareItem)>,
@@ -344,12 +346,8 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
             return Err(malformed("a Signature-Input member is not an inner list"));
         };
         let mut components = Vec::new();
+        let mut covered: Vec<(String, Option<String>)> = Vec::new();
         for item in &inner.items {
-            if !item.params.is_empty() {
-                return Err(malformed(
-                    "component parameters (sf, bs, key, req, tr, name) are not supported",
-                ));
-            }
             let name = item
                 .bare_item
                 .as_string()
@@ -359,10 +357,35 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
             if name.bytes().any(|b| b.is_ascii_uppercase()) {
                 return Err(malformed("component names must be lowercase"));
             }
-            if components.contains(&name) {
+            // Only `;key="label"` on `signature` and `signature-input` is supported (RFC 9421 section 2.1.2),
+            // for the rotation of RFC 9635 section 7.3.1.1.
+            let key = match item.params.iter().collect::<Vec<_>>().as_slice() {
+                [] => None,
+                [(param, value)]
+                    if param.as_str() == "key"
+                        && (name == "signature" || name == "signature-input") =>
+                {
+                    Some(
+                        value
+                            .as_string()
+                            .ok_or_else(|| malformed("the key parameter is not a string"))?
+                            .as_str()
+                            .to_string(),
+                    )
+                }
+                _ => {
+                    return Err(malformed(
+                        "component parameters (sf, bs, req, tr, name, and key on other components) are not supported",
+                    ));
+                }
+            };
+            if covered.iter().any(|(n, k)| *n == name && *k == key) {
                 return Err(malformed("a component is covered twice"));
             }
-            components.push(name);
+            covered.push((name.clone(), key));
+            if !components.contains(&name) {
+                components.push(name);
+            }
         }
         let line: List = vec![ListEntry::InnerList(inner.clone())];
         let params_line = sfv::FieldType::serialize(&line)
@@ -377,6 +400,7 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
         entries.push(SignatureEntry {
             label: label.as_str().to_string(),
             components,
+            covered,
             params_line,
             params: inner
                 .params
@@ -390,6 +414,12 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
 }
 
 impl SignatureEntry {
+    fn covers_keyed(&self, name: &str, key: &str) -> bool {
+        self.covered
+            .iter()
+            .any(|(n, k)| n == name && k.as_deref() == Some(key))
+    }
+
     fn param(&self, name: &str) -> Option<&sfv::BareItem> {
         self.params.iter().find(|(k, _)| k == name).map(|(_, v)| v)
     }
@@ -474,13 +504,37 @@ fn component_value(request: &HttpRequest<'_>, name: &str) -> Result<String, Http
 fn signature_base(
     request: &HttpRequest<'_>,
     entry: &SignatureEntry,
+    entries: &[SignatureEntry],
 ) -> Result<String, HttpsigError> {
+    use base64::Engine as _;
     let mut base = String::new();
-    for name in &entry.components {
+    for (name, key) in &entry.covered {
         base.push('"');
         base.push_str(name);
-        base.push_str("\": ");
-        base.push_str(&component_value(request, name)?);
+        base.push('"');
+        let value = match key {
+            None => component_value(request, name)?,
+            Some(label) => {
+                base.push_str(";key=\"");
+                base.push_str(label);
+                base.push('"');
+                // A signature may cover another one of the same message, never itself.
+                let other = entries
+                    .iter()
+                    .find(|e| e.label == *label && e.label != entry.label)
+                    .ok_or_else(|| malformed("a keyed component names no other signature"))?;
+                if name == "signature" {
+                    format!(
+                        ":{}:",
+                        base64::engine::general_purpose::STANDARD.encode(&other.signature)
+                    )
+                } else {
+                    other.params_line.clone()
+                }
+            }
+        };
+        base.push_str(": ");
+        base.push_str(&value);
         base.push('\n');
     }
     base.push_str("\"@signature-params\": ");
@@ -507,7 +561,10 @@ pub fn verify_message_signature(
         None if entries.len() == 1 => &entries[0],
         None => return Err(malformed("several signatures and no label named")),
     };
-    key.verify(signature_base(request, entry)?.as_bytes(), &entry.signature)?;
+    key.verify(
+        signature_base(request, entry, &entries)?.as_bytes(),
+        &entry.signature,
+    )?;
     Ok(key.alg)
 }
 
@@ -718,19 +775,34 @@ pub fn verify_gnap_request(
     policy: &HttpsigPolicy,
     nonces: &mut NonceCache,
 ) -> Result<VerifiedSignature, HttpsigError> {
+    verify_tagged(request, context, policy, nonces, "gnap", None)
+}
+
+/// The checks of [`verify_gnap_request`] for the one signature tagged `tag`. When `binds` names a label, the
+/// signature must also cover that signature and its input (`"signature";key=` and `"signature-input";key=`).
+fn verify_tagged(
+    request: &HttpRequest<'_>,
+    context: &GnapHttpsigContext<'_>,
+    policy: &HttpsigPolicy,
+    nonces: &mut NonceCache,
+    tag: &str,
+    binds: Option<&str>,
+) -> Result<VerifiedSignature, HttpsigError> {
     let key = parse_key(context.jwk, context.proof_alg)?;
     let entries = parse_signatures(request)?;
     let mut tagged = entries.iter().filter(|e| {
         e.param("tag")
             .and_then(|t| t.as_string())
-            .map(|s| s.as_str() == "gnap")
+            .map(|s| s.as_str() == tag)
             .unwrap_or(false)
     });
     let entry = tagged
         .next()
-        .ok_or_else(|| violation("no signature carries tag=\"gnap\""))?;
+        .ok_or_else(|| violation(format!("no signature carries tag=\"{tag}\"")))?;
     if tagged.next().is_some() {
-        return Err(violation("more than one signature carries tag=\"gnap\""));
+        return Err(violation(format!(
+            "more than one signature carries tag=\"{tag}\""
+        )));
     }
     if entry.param("alg").is_some() {
         return Err(violation("the alg signature parameter must not be present"));
@@ -779,6 +851,13 @@ pub fn verify_gnap_request(
             "authorization must be covered when the request presents an access token",
         ));
     }
+    if let Some(old) = binds
+        && !(entry.covers_keyed("signature", old) && entry.covers_keyed("signature-input", old))
+    {
+        return Err(violation(
+            "the new key's signature must cover the old key's signature and its input",
+        ));
+    }
     let nonce = entry
         .param("nonce")
         .and_then(|n| n.as_string())
@@ -786,7 +865,10 @@ pub fn verify_gnap_request(
     if policy.require_nonce && nonce.is_none() {
         return Err(violation("the signature has no nonce"));
     }
-    key.verify(signature_base(request, entry)?.as_bytes(), &entry.signature)?;
+    key.verify(
+        signature_base(request, entry, &entries)?.as_bytes(),
+        &entry.signature,
+    )?;
     if created < nonces.floor() {
         return Err(HttpsigError::PredatesNonceCache);
     }
@@ -810,13 +892,34 @@ pub fn verify_gnap_request(
 /// `tag="gnap"` signature by the old key and a `tag="gnap-rotate"` signature by the new key that covers the
 /// old signature and its parameters. Both must verify before either is trusted.
 pub fn verify_gnap_rotation(
-    _request: &HttpRequest<'_>,
-    _old: &GnapHttpsigContext<'_>,
-    _new: &GnapHttpsigContext<'_>,
-    _policy: &HttpsigPolicy,
-    _nonces: &mut NonceCache,
+    request: &HttpRequest<'_>,
+    old: &GnapHttpsigContext<'_>,
+    new: &GnapHttpsigContext<'_>,
+    policy: &HttpsigPolicy,
+    nonces: &mut NonceCache,
 ) -> Result<(VerifiedSignature, VerifiedSignature), HttpsigError> {
-    Err(violation("key rotation is not implemented"))
+    if request.body.is_empty() {
+        return Err(violation("a rotation request carries the new key as content"));
+    }
+    // A rotation always manages a token, so `authorization` is covered by both signatures.
+    let old = GnapHttpsigContext {
+        bound_to_token: true,
+        ..*old
+    };
+    let new = GnapHttpsigContext {
+        bound_to_token: true,
+        ..*new
+    };
+    let first = verify_tagged(request, &old, policy, nonces, "gnap", None)?;
+    let second = verify_tagged(
+        request,
+        &new,
+        policy,
+        nonces,
+        "gnap-rotate",
+        Some(&first.label),
+    )?;
+    Ok((first, second))
 }
 
 #[cfg(test)]
@@ -961,7 +1064,7 @@ mod tests {
         };
         let entry = &parse_signatures(&request).unwrap()[0];
         let expected = "\"date\": Tue, 20 Apr 2021 02:07:55 GMT\n\"@method\": POST\n\"@path\": /foo\n\"@authority\": example.com\n\"content-type\": application/json\n\"content-length\": 18\n\"@signature-params\": (\"date\" \"@method\" \"@path\" \"@authority\" \"content-type\" \"content-length\");created=1618884473;keyid=\"test-key-ed25519\"";
-        assert_eq!(signature_base(&request, entry).unwrap(), expected);
+        assert_eq!(signature_base(&request, entry, &parse_signatures(&request).unwrap()).unwrap(), expected);
     }
 
     // ---- GNAP rules, with keys made here ----
