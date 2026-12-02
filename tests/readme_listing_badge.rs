@@ -11,7 +11,8 @@ fn badge_is_visible(readme: &str) -> bool {
             return true;
         }
         // The last opener or closer on a line decides what the next line is inside.
-        let after = |open: &str, close: &str, was: bool| match (line.rfind(open), line.rfind(close)) {
+        let after = |open: &str, close: &str, was: bool| match (line.rfind(open), line.rfind(close))
+        {
             (Some(o), Some(c)) => o > c,
             (Some(_), None) => true,
             (None, Some(_)) => false,
@@ -36,7 +37,9 @@ fn the_badge_check_refuses_hidden_late_or_altered_badges() {
     assert!(badge_is_visible(&format!("# T\r\n\r\n{BADGE}\r\n")));
     assert!(badge_is_visible(&format!("<!-- note -->\n{BADGE}\n")));
     assert!(!badge_is_visible(&format!("<!--\n{BADGE}\n-->\n")));
-    assert!(!badge_is_visible(&format!("<details>\n{BADGE}\n</details>\n")));
+    assert!(!badge_is_visible(&format!(
+        "<details>\n{BADGE}\n</details>\n"
+    )));
     assert!(!badge_is_visible(&format!("{}{BADGE}\n", "x\n".repeat(40))));
     assert!(badge_is_visible(&format!("{}{BADGE}\n", "x\n".repeat(39))));
     assert!(!badge_is_visible(&format!("<sub>{BADGE}</sub>\n")));
