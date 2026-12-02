@@ -135,8 +135,7 @@ impl Ed25519KeyPair {
     /// Generate a new random Ed25519 key pair.
     pub fn generate() -> Self {
         use ed25519_dalek::SigningKey;
-        use rand_core::OsRng;
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = SigningKey::generate(&mut rand::rng());
         Self { signing_key }
     }
 
@@ -198,8 +197,7 @@ pub struct X25519KeyPair {
 impl X25519KeyPair {
     /// Generate a new random X25519 key pair.
     pub fn generate() -> Self {
-        use rand_core::OsRng;
-        let secret = x25519_dalek::StaticSecret::random_from_rng(OsRng);
+        let secret = x25519_dalek::StaticSecret::random_from_rng(&mut rand::rng());
         let public = x25519_dalek::PublicKey::from(&secret);
         Self { secret, public }
     }

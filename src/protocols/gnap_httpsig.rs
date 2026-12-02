@@ -13,7 +13,7 @@
 //!   covered when the request presents an access token; a `nonce`, when present, not seen before;
 //! * RFC 9530 `Content-Digest` with `sha-256` and `sha-512`.
 //!
-//! Not supported, and refused rather than guessed: component parameters (`sf`, `bs`, `key`, `req`, `tr`,
+//! Not supported, and refused rather than guessed: component parameters (`sf`, `bs`, `req`, `tr`, `key` on any component but `signature` and `signature-input`,
 //! `name`), `@request-target`, `@query-param`, `@status`, response signatures, HMAC (a GNAP key is a public
 //! key), `rsa-v1_5-sha256`, `ecdsa-secp256k1`. A key that is not a public JWK is refused.
 
@@ -309,6 +309,8 @@ impl PublicKey {
 struct SignatureEntry {
     label: String,
     components: Vec<String>,
+    /// Each covered component with its `key` parameter (only `signature` and `signature-input` take one).
+    covered: Vec<(String, Option<String>)>,
     /// The inner list with its parameters, serialized (RFC 9421 section 2.3).
     params_line: String,
     params: Vec<(String, sfv::BareItem)>,
@@ -344,12 +346,8 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
             return Err(malformed("a Signature-Input member is not an inner list"));
         };
         let mut components = Vec::new();
+        let mut covered: Vec<(String, Option<String>)> = Vec::new();
         for item in &inner.items {
-            if !item.params.is_empty() {
-                return Err(malformed(
-                    "component parameters (sf, bs, key, req, tr, name) are not supported",
-                ));
-            }
             let name = item
                 .bare_item
                 .as_string()
@@ -359,10 +357,35 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
             if name.bytes().any(|b| b.is_ascii_uppercase()) {
                 return Err(malformed("component names must be lowercase"));
             }
-            if components.contains(&name) {
+            // Only `;key="label"` on `signature` and `signature-input` is supported (RFC 9421 section 2.1.2),
+            // for the rotation of RFC 9635 section 7.3.1.1.
+            let key = match item.params.iter().collect::<Vec<_>>().as_slice() {
+                [] => None,
+                [(param, value)]
+                    if param.as_str() == "key"
+                        && (name == "signature" || name == "signature-input") =>
+                {
+                    Some(
+                        value
+                            .as_string()
+                            .ok_or_else(|| malformed("the key parameter is not a string"))?
+                            .as_str()
+                            .to_string(),
+                    )
+                }
+                _ => {
+                    return Err(malformed(
+                        "component parameters (sf, bs, req, tr, name, and key on other components) are not supported",
+                    ));
+                }
+            };
+            if covered.iter().any(|(n, k)| *n == name && *k == key) {
                 return Err(malformed("a component is covered twice"));
             }
-            components.push(name);
+            covered.push((name.clone(), key));
+            if !components.contains(&name) {
+                components.push(name);
+            }
         }
         let line: List = vec![ListEntry::InnerList(inner.clone())];
         let params_line = sfv::FieldType::serialize(&line)
@@ -377,6 +400,7 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
         entries.push(SignatureEntry {
             label: label.as_str().to_string(),
             components,
+            covered,
             params_line,
             params: inner
                 .params
@@ -390,6 +414,12 @@ fn parse_signatures(request: &HttpRequest<'_>) -> Result<Vec<SignatureEntry>, Ht
 }
 
 impl SignatureEntry {
+    fn covers_keyed(&self, name: &str, key: &str) -> bool {
+        self.covered
+            .iter()
+            .any(|(n, k)| n == name && k.as_deref() == Some(key))
+    }
+
     fn param(&self, name: &str) -> Option<&sfv::BareItem> {
         self.params.iter().find(|(k, _)| k == name).map(|(_, v)| v)
     }
@@ -474,13 +504,37 @@ fn component_value(request: &HttpRequest<'_>, name: &str) -> Result<String, Http
 fn signature_base(
     request: &HttpRequest<'_>,
     entry: &SignatureEntry,
+    entries: &[SignatureEntry],
 ) -> Result<String, HttpsigError> {
+    use base64::Engine as _;
     let mut base = String::new();
-    for name in &entry.components {
+    for (name, key) in &entry.covered {
         base.push('"');
         base.push_str(name);
-        base.push_str("\": ");
-        base.push_str(&component_value(request, name)?);
+        base.push('"');
+        let value = match key {
+            None => component_value(request, name)?,
+            Some(label) => {
+                base.push_str(";key=\"");
+                base.push_str(label);
+                base.push('"');
+                // A signature may cover another one of the same message, never itself.
+                let other = entries
+                    .iter()
+                    .find(|e| e.label == *label && e.label != entry.label)
+                    .ok_or_else(|| malformed("a keyed component names no other signature"))?;
+                if name == "signature" {
+                    format!(
+                        ":{}:",
+                        base64::engine::general_purpose::STANDARD.encode(&other.signature)
+                    )
+                } else {
+                    other.params_line.clone()
+                }
+            }
+        };
+        base.push_str(": ");
+        base.push_str(&value);
         base.push('\n');
     }
     base.push_str("\"@signature-params\": ");
@@ -507,7 +561,10 @@ pub fn verify_message_signature(
         None if entries.len() == 1 => &entries[0],
         None => return Err(malformed("several signatures and no label named")),
     };
-    key.verify(signature_base(request, entry)?.as_bytes(), &entry.signature)?;
+    key.verify(
+        signature_base(request, entry, &entries)?.as_bytes(),
+        &entry.signature,
+    )?;
     Ok(key.alg)
 }
 
@@ -718,19 +775,34 @@ pub fn verify_gnap_request(
     policy: &HttpsigPolicy,
     nonces: &mut NonceCache,
 ) -> Result<VerifiedSignature, HttpsigError> {
+    verify_tagged(request, context, policy, nonces, "gnap", None)
+}
+
+/// The checks of [`verify_gnap_request`] for the one signature tagged `tag`. When `binds` names a label, the
+/// signature must also cover that signature and its input (`"signature";key=` and `"signature-input";key=`).
+fn verify_tagged(
+    request: &HttpRequest<'_>,
+    context: &GnapHttpsigContext<'_>,
+    policy: &HttpsigPolicy,
+    nonces: &mut NonceCache,
+    tag: &str,
+    binds: Option<&str>,
+) -> Result<VerifiedSignature, HttpsigError> {
     let key = parse_key(context.jwk, context.proof_alg)?;
     let entries = parse_signatures(request)?;
     let mut tagged = entries.iter().filter(|e| {
         e.param("tag")
             .and_then(|t| t.as_string())
-            .map(|s| s.as_str() == "gnap")
+            .map(|s| s.as_str() == tag)
             .unwrap_or(false)
     });
     let entry = tagged
         .next()
-        .ok_or_else(|| violation("no signature carries tag=\"gnap\""))?;
+        .ok_or_else(|| violation(format!("no signature carries tag=\"{tag}\"")))?;
     if tagged.next().is_some() {
-        return Err(violation("more than one signature carries tag=\"gnap\""));
+        return Err(violation(format!(
+            "more than one signature carries tag=\"{tag}\""
+        )));
     }
     if entry.param("alg").is_some() {
         return Err(violation("the alg signature parameter must not be present"));
@@ -779,6 +851,13 @@ pub fn verify_gnap_request(
             "authorization must be covered when the request presents an access token",
         ));
     }
+    if let Some(old) = binds
+        && !(entry.covers_keyed("signature", old) && entry.covers_keyed("signature-input", old))
+    {
+        return Err(violation(
+            "the new key's signature must cover the old key's signature and its input",
+        ));
+    }
     let nonce = entry
         .param("nonce")
         .and_then(|n| n.as_string())
@@ -786,7 +865,10 @@ pub fn verify_gnap_request(
     if policy.require_nonce && nonce.is_none() {
         return Err(violation("the signature has no nonce"));
     }
-    key.verify(signature_base(request, entry)?.as_bytes(), &entry.signature)?;
+    key.verify(
+        signature_base(request, entry, &entries)?.as_bytes(),
+        &entry.signature,
+    )?;
     if created < nonces.floor() {
         return Err(HttpsigError::PredatesNonceCache);
     }
@@ -804,6 +886,42 @@ pub fn verify_gnap_request(
         created,
         covered: entry.components.clone(),
     })
+}
+
+/// Verify a GNAP key-rotation request signed with `httpsig` (RFC 9635 section 7.3.1.1): the message carries a
+/// `tag="gnap"` signature by the old key and a `tag="gnap-rotate"` signature by the new key that covers the
+/// old signature and its parameters. Both must verify before either is trusted.
+pub fn verify_gnap_rotation(
+    request: &HttpRequest<'_>,
+    old: &GnapHttpsigContext<'_>,
+    new: &GnapHttpsigContext<'_>,
+    policy: &HttpsigPolicy,
+    nonces: &mut NonceCache,
+) -> Result<(VerifiedSignature, VerifiedSignature), HttpsigError> {
+    if request.body.is_empty() {
+        return Err(violation(
+            "a rotation request carries the new key as content",
+        ));
+    }
+    // A rotation always manages a token, so `authorization` is covered by both signatures.
+    let old = GnapHttpsigContext {
+        bound_to_token: true,
+        ..*old
+    };
+    let new = GnapHttpsigContext {
+        bound_to_token: true,
+        ..*new
+    };
+    let first = verify_tagged(request, &old, policy, nonces, "gnap", None)?;
+    let second = verify_tagged(
+        request,
+        &new,
+        policy,
+        nonces,
+        "gnap-rotate",
+        Some(&first.label),
+    )?;
+    Ok((first, second))
 }
 
 #[cfg(test)]
@@ -948,7 +1066,10 @@ mod tests {
         };
         let entry = &parse_signatures(&request).unwrap()[0];
         let expected = "\"date\": Tue, 20 Apr 2021 02:07:55 GMT\n\"@method\": POST\n\"@path\": /foo\n\"@authority\": example.com\n\"content-type\": application/json\n\"content-length\": 18\n\"@signature-params\": (\"date\" \"@method\" \"@path\" \"@authority\" \"content-type\" \"content-length\");created=1618884473;keyid=\"test-key-ed25519\"";
-        assert_eq!(signature_base(&request, entry).unwrap(), expected);
+        assert_eq!(
+            signature_base(&request, entry, &parse_signatures(&request).unwrap()).unwrap(),
+            expected
+        );
     }
 
     // ---- GNAP rules, with keys made here ----
@@ -1731,5 +1852,156 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got.algorithm, HttpsigAlgorithm::Ed25519);
+    }
+
+    // ---- key rotation (RFC 9635 section 7.3.1.1) ----
+
+    const TOKEN: &str = "tok-1";
+
+    /// A rotation request: the old key signs as `old-key` (tag gnap), the new key as `new-key` (tag
+    /// `new_tag`), covering the old signature and its input when `bind` is true.
+    fn rotation_headers(
+        old: &Signer,
+        new_signer: &Signer,
+        body: &[u8],
+        bind: bool,
+        new_tag: &str,
+    ) -> Vec<(String, String)> {
+        let digest = content_digest_header("sha-256", body).unwrap();
+        let auth = format!("GNAP {TOKEN}");
+        let base_headers = vec![
+            ("Content-Digest".to_string(), digest.clone()),
+            ("Authorization".to_string(), auth.clone()),
+        ];
+        let plain = "\"@method\" \"@target-uri\" \"content-digest\" \"authorization\"";
+        let lines = format!(
+            "\"@method\": POST\n\"@target-uri\": {URI}\n\"content-digest\": {digest}\n\"authorization\": {auth}\n"
+        );
+        let old_params =
+            format!("({plain});created={NOW};keyid=\"gnap-ec\";nonce=\"n-old\";tag=\"gnap\"");
+        let old_sig = old
+            .pair
+            .sign(
+                &SystemRandom::new(),
+                format!("{lines}\"@signature-params\": {old_params}").as_bytes(),
+            )
+            .unwrap();
+        let old_b64 = STD.encode(old_sig.as_ref());
+        let (covered, extra) = if bind {
+            (
+                format!(
+                    "{plain} \"signature\";key=\"old-key\" \"signature-input\";key=\"old-key\""
+                ),
+                format!(
+                    "\"signature\";key=\"old-key\": :{old_b64}:\n\"signature-input\";key=\"old-key\": {old_params}\n"
+                ),
+            )
+        } else {
+            (plain.to_string(), String::new())
+        };
+        let new_params = format!(
+            "({covered});created={NOW};keyid=\"gnap-ec\";nonce=\"n-new\";tag=\"{new_tag}\""
+        );
+        let new_sig = new_signer
+            .pair
+            .sign(
+                &SystemRandom::new(),
+                format!("{lines}{extra}\"@signature-params\": {new_params}").as_bytes(),
+            )
+            .unwrap();
+        let mut headers = base_headers;
+        headers.push((
+            "Signature-Input".to_string(),
+            format!("old-key={old_params}, new-key={new_params}"),
+        ));
+        headers.push((
+            "Signature".to_string(),
+            format!(
+                "old-key=:{old_b64}:, new-key=:{}:",
+                STD.encode(new_sig.as_ref())
+            ),
+        ));
+        headers
+    }
+
+    fn rotate(
+        old: &Signer,
+        new_signer: &Signer,
+        headers: &[(String, String)],
+        body: &[u8],
+        nonces: &mut NonceCache,
+    ) -> Result<(VerifiedSignature, VerifiedSignature), HttpsigError> {
+        let borrowed: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+        let request = HttpRequest {
+            method: "POST",
+            target_uri: URI,
+            headers: &borrowed,
+            body,
+        };
+        fn ctx<'a>(signer: &'a Signer, scope: &'a str) -> GnapHttpsigContext<'a> {
+            GnapHttpsigContext {
+                jwk: &signer.jwk,
+                proof_alg: None,
+                content_digest_alg: None,
+                bound_to_token: true,
+                now: NOW,
+                nonce_scope: scope,
+            }
+        }
+        verify_gnap_rotation(
+            &request,
+            &ctx(old, "old"),
+            &ctx(new_signer, "new"),
+            &HttpsigPolicy::default(),
+            nonces,
+        )
+    }
+
+    const ROTATE_BODY: &[u8] = b"{\"key\":{\"proof\":\"httpsig\"}}";
+
+    #[test]
+    fn a_rotation_signed_by_both_keys_and_binding_the_old_signature_verifies() {
+        let (old, new_signer) = (signer(), signer());
+        let headers = rotation_headers(&old, &new_signer, ROTATE_BODY, true, "gnap-rotate");
+        let (first, second) =
+            rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut cache()).unwrap();
+        assert_eq!(first.label, "old-key");
+        assert_eq!(second.label, "new-key");
+        assert!(second.covered.contains(&"signature".to_string()));
+    }
+
+    #[test]
+    fn a_rotation_is_refused_when_the_new_signature_does_not_cover_the_old_one() {
+        let (old, new_signer) = (signer(), signer());
+        // Control: the same request, bound, verifies (the test above); unbound it must not.
+        let headers = rotation_headers(&old, &new_signer, ROTATE_BODY, false, "gnap-rotate");
+        assert!(rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut cache()).is_err());
+    }
+
+    #[test]
+    fn a_rotation_is_refused_without_the_gnap_rotate_tag_or_the_right_keys() {
+        let (old, new_signer, stranger) = (signer(), signer(), signer());
+        let wrong_tag = rotation_headers(&old, &new_signer, ROTATE_BODY, true, "gnap");
+        assert!(rotate(&old, &new_signer, &wrong_tag, ROTATE_BODY, &mut cache()).is_err());
+        // The old key's signature made by someone else, and the new one made by the old key, both fail.
+        let forged_old = rotation_headers(&stranger, &new_signer, ROTATE_BODY, true, "gnap-rotate");
+        assert!(rotate(&old, &new_signer, &forged_old, ROTATE_BODY, &mut cache()).is_err());
+        let same_key = rotation_headers(&old, &old, ROTATE_BODY, true, "gnap-rotate");
+        assert!(rotate(&old, &new_signer, &same_key, ROTATE_BODY, &mut cache()).is_err());
+    }
+
+    #[test]
+    fn a_rotation_request_cannot_be_replayed() {
+        let (old, new_signer) = (signer(), signer());
+        let headers = rotation_headers(&old, &new_signer, ROTATE_BODY, true, "gnap-rotate");
+        let mut nonces = cache();
+        rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut nonces).unwrap();
+        assert_eq!(
+            rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut nonces).unwrap_err(),
+            HttpsigError::NonceReplayed
+        );
     }
 }
