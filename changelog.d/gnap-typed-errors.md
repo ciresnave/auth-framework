@@ -1,0 +1,1 @@
+**Breaking: `GnapService::approve_transaction`, `deny_transaction`, `begin_processing` and `finalize_transaction` return `GnapServiceError`.** A protocol refusal is `Refused(GnapError)`; anything else is `Other(AuthError)`. `?` into `AuthError` still compiles.

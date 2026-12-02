@@ -29,7 +29,7 @@ use crate::protocols::gnap_store::{
 };
 use crate::protocols::gnap_wire::{
     GnapAccess, GnapAccessObject, GnapAccessTokenRequest, GnapAccessTokenRequests, GnapError,
-    GnapErrorCode, GnapUserRef, validate_access_token_requests_with_flags,
+    GnapErrorCode, GnapServiceError, GnapUserRef, validate_access_token_requests_with_flags,
 };
 use crate::server::security::dpop::DpopManager;
 use async_trait::async_trait;
@@ -2683,7 +2683,7 @@ impl GnapService {
         &self,
         transaction_id: &str,
         subject_id: Option<&str>,
-    ) -> Result<GnapInteractionCompletion> {
+    ) -> Result<GnapInteractionCompletion, GnapServiceError> {
         let endpoint = &self.grant_url();
         self.update_transaction(transaction_id, |txn| {
             // read per attempt: a retry after a later approval must not stamp an earlier time
@@ -2723,6 +2723,7 @@ impl GnapService {
             }
         })
         .await
+        .map_err(Into::into)
     }
 
     /// Deliver the `push` callback of an approved transaction (RFC 9635 section 4.2.2): the one-time
@@ -2949,40 +2950,45 @@ impl GnapService {
 
     /// Mark a pending transaction as being processed (RFC 9635 section 1.5): it keeps answering polls as
     /// pending, and can still be approved or denied, but a PATCH is refused.
-    pub async fn begin_processing(&self, transaction_id: &str) -> Result<()> {
+    pub async fn begin_processing(&self, transaction_id: &str) -> Result<(), GnapServiceError> {
         self.update_transaction(transaction_id, |txn| match txn.state {
             GnapTransactionState::Pending => {
                 txn.state = GnapTransactionState::Processing;
                 Ok(())
             }
-            _ => Err(AuthError::validation(
+            _ => Err(GnapError::new(
+                GnapErrorCode::InvalidRequest,
                 "the transaction is not pending, so it cannot start processing",
             )),
         })
         .await?
+        .map_err(Into::into)
     }
 
     /// Finalize a transaction (RFC 9635 section 1.5): its next continuation is refused and removes it.
     /// Refused for a transaction that is already approved (its token is still to be issued) or denied.
-    pub async fn finalize_transaction(&self, transaction_id: &str) -> Result<()> {
+    pub async fn finalize_transaction(&self, transaction_id: &str) -> Result<(), GnapServiceError> {
         self.update_transaction(transaction_id, |txn| match txn.state {
             GnapTransactionState::Pending | GnapTransactionState::Processing => {
                 txn.state = GnapTransactionState::Finalized;
                 Ok(())
             }
-            _ => Err(AuthError::validation(
+            _ => Err(GnapError::new(
+                GnapErrorCode::InvalidRequest,
                 "only a pending or processing transaction can be finalized",
             )),
         })
         .await?
+        .map_err(Into::into)
     }
 
     /// Deny a pending transaction
-    pub async fn deny_transaction(&self, transaction_id: &str) -> Result<()> {
+    pub async fn deny_transaction(&self, transaction_id: &str) -> Result<(), GnapServiceError> {
         self.update_transaction(transaction_id, |txn| {
             txn.state = GnapTransactionState::Denied;
         })
         .await
+        .map_err(Into::into)
     }
 
     // ── Token Management (draft §6) ─────────────────────────────────────
@@ -4858,6 +4864,34 @@ mod tests {
         assert!(err.contains(INVALID_CONTINUATION), "{err}");
         assert_eq!(service.transactions.count().await.unwrap(), 0);
         assert!(service.finalize_transaction(&id).await.is_err());
+    }
+
+    /// A refused owner-side call returns the typed `GnapError`, not a string to be parsed.
+    #[tokio::test]
+    async fn state_refusals_are_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let service = test_service();
+        let mut req = GnapTransactionRequest::builder()
+            .client(test_client_info(test_ec_jwk()))
+            .subject_formats(vec!["opaque".into()])
+            .build();
+        req.interact = Some(GnapInteractionRequirements {
+            start: vec!["redirect".to_string()],
+            finish: None,
+            hints: None,
+        });
+        service.handle_transaction(req).await.unwrap();
+        let id = service.test_first_txn().await.id;
+        service.begin_processing(&id).await.unwrap();
+        for refused in [service.begin_processing(&id).await, {
+            service.finalize_transaction(&id).await.unwrap();
+            service.finalize_transaction(&id).await
+        }] {
+            assert!(
+                matches!(&refused, Err(GnapServiceError::Refused(e)) if e.code == GnapErrorCode::InvalidRequest),
+                "{refused:?}"
+            );
+        }
     }
 
     /// RFC 9635 section 3.6: a refusal the service makes about a client's key material is a typed `GnapError`
