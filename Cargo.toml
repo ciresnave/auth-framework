@@ -182,7 +182,6 @@
 
   # Cryptography
   rand = { version = "0.10.0", features = ["std_rng"] }
-  rand_core = "0.6"
   ring = "0.17.14"
   # The `rsa` crate (RUSTSEC-2023-0071) is not a DIRECT dependency of this
   # crate, and is absent from every DEFAULT-feature build: jsonwebtoken's
@@ -618,13 +617,13 @@ pasetors = "0.8.1"
 
   [dependencies.x25519-dalek]
     optional = true
-    version  = "2.0"
+    version  = "3.0"
     features = ["static_secrets"]
 
   [dependencies.ed25519-dalek]
     features = ["rand_core"]
     optional = true
-    version  = "2.2.0"
+    version  = "3.0.0"
 
   # Optional: pulled in by `fips-compliance`, and by `rsa-verify`/
   # `rsa-private-key-ops` for RSA JWKS export (tokens/mod.rs) and JARM
