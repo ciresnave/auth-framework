@@ -1,1 +1,0 @@
-README: the ValtersIT IT Projects listing badge sits next to the CI badge, and `tests/readme_listing_badge.rs` fails if that line leaves the first 40 non-empty lines or is hidden in a comment or `<details>` block.
