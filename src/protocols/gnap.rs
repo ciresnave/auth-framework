@@ -2027,9 +2027,10 @@ impl GnapService {
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
         request: GnapTransactionRequest,
-    ) -> Result<serde_json::Value> {
-        self.handle_transaction_inner(request, Some((dpop, proof)))
-            .await
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        Ok(self
+            .handle_transaction_inner(request, Some((dpop, proof)))
+            .await?)
     }
 
     async fn handle_transaction_inner(
@@ -6960,6 +6961,7 @@ mod proof_verification_tests {
         let header = dpop_header(key, key, "POST", URI, jti);
         svc.handle_transaction_with_proof(dpop, &proof(Some(&header), URI), request)
             .await
+            .map_err(AuthError::from)
     }
 
     #[tokio::test]
@@ -7196,7 +7198,8 @@ mod proof_verification_tests {
                 &proof(None, URI),
                 request(&key, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof required"), "{msg}");
     }
@@ -7213,7 +7216,8 @@ mod proof_verification_tests {
                 &proof(Some(&forged), URI),
                 request(&victim, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
         // The attacker's own proof, naming the attacker's own key, is fine: the key is the
@@ -7238,7 +7242,8 @@ mod proof_verification_tests {
                 &proof(Some(&other_uri), URI),
                 request(&key, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
         let other_method = dpop_header(&key, &key, "GET", URI, "jti-method");
@@ -7248,7 +7253,8 @@ mod proof_verification_tests {
                 &proof(Some(&other_method), URI),
                 request(&key, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
     }
@@ -7266,7 +7272,7 @@ mod proof_verification_tests {
             .await
         };
         go().await.unwrap();
-        assert!(refusal(go().await).contains("proof invalid"));
+        assert!(refusal(go().await.map_err(AuthError::from)).contains("proof invalid"));
     }
 
     #[tokio::test]
@@ -7287,7 +7293,8 @@ mod proof_verification_tests {
                     &proof(Some(&header), URI),
                     request(&key, method, false),
                 )
-                .await,
+                .await
+                .map_err(AuthError::from),
             );
             assert!(
                 msg.contains("proof method not supported"),
@@ -7826,6 +7833,21 @@ mod proof_verification_tests {
         svc.delete_transaction_with_proof(dpop, &proof_for_method("DELETE", &h, &url), id, token)
             .await
             .map_err(AuthError::from)
+    }
+
+    #[tokio::test]
+    async fn a_refused_transaction_request_is_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let (dpop, key) = (manager(), client_key());
+        // No proof header at all.
+        let refused = svc
+            .handle_transaction_with_proof(&dpop, &proof(None, URI), request(&key, "dpop", true))
+            .await;
+        assert!(
+            matches!(&refused, Err(GnapServiceError::Refused(r)) if r.code == GnapErrorCode::InvalidClient),
+            "{refused:?}"
+        );
     }
 
     #[tokio::test]
@@ -9320,6 +9342,7 @@ mod httpsig_proof_tests {
         let dpop = DpopManager::new(SecureJwtValidator::new(SecureJwtConfig::default()).unwrap());
         svc.handle_transaction_with_proof(&dpop, &proof, request(key, method))
             .await
+            .map_err(AuthError::from)
     }
 
     fn proof_of<'a>(headers: &'a [(&'a str, &'a str)]) -> GnapProof<'a> {
@@ -9606,6 +9629,7 @@ mod httpsig_proof_tests {
         let dpop = DpopManager::new(SecureJwtValidator::new(SecureJwtConfig::default()).unwrap());
         svc.handle_transaction_with_proof(&dpop, &proof, request(key, "jws"))
             .await
+            .map_err(AuthError::from)
     }
 
     #[tokio::test]

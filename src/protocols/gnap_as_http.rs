@@ -199,7 +199,7 @@ impl GnapAsHttp {
             .await
         {
             Ok(answer) => GnapHttpResponse::json(200, &answer, true),
-            Err(e) => refuse(&e),
+            Err(e) => refuse(&e.into()),
         }
     }
 
