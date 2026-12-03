@@ -2317,15 +2317,16 @@ impl GnapService {
         continue_token: &str,
         interact_ref: Option<&str>,
         interact_hash: Option<&str>,
-    ) -> Result<serde_json::Value> {
-        self.continue_transaction_inner(
-            transaction_id,
-            continue_token,
-            interact_ref,
-            interact_hash,
-            Some((dpop, proof)),
-        )
-        .await
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        Ok(self
+            .continue_transaction_inner(
+                transaction_id,
+                continue_token,
+                interact_ref,
+                interact_hash,
+                Some((dpop, proof)),
+            )
+            .await?)
     }
 
     async fn continue_transaction_inner(
@@ -2581,6 +2582,19 @@ impl GnapService {
         transaction_id: &str,
         continue_token: &str,
         modification: &GnapTransactionRequest,
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        Ok(self
+            .modify_transaction_inner(dpop, proof, transaction_id, continue_token, modification)
+            .await?)
+    }
+
+    async fn modify_transaction_inner(
+        &self,
+        dpop: &DpopManager,
+        proof: &GnapProof<'_>,
+        transaction_id: &str,
+        continue_token: &str,
+        modification: &GnapTransactionRequest,
     ) -> Result<serde_json::Value> {
         let mut txn = self
             .load_for_continuation(transaction_id, continue_token, dpop, proof)
@@ -2626,6 +2640,18 @@ impl GnapService {
     /// already issued its token is gone from the transaction store; revoke that token through
     /// its management URI.
     pub async fn delete_transaction_with_proof(
+        &self,
+        dpop: &DpopManager,
+        proof: &GnapProof<'_>,
+        transaction_id: &str,
+        continue_token: &str,
+    ) -> Result<(), GnapServiceError> {
+        Ok(self
+            .delete_transaction_inner(dpop, proof, transaction_id, continue_token)
+            .await?)
+    }
+
+    async fn delete_transaction_inner(
         &self,
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
@@ -7396,7 +7422,8 @@ mod proof_verification_tests {
                 Some(&iref),
                 None,
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
         // The key's own proof, with the same token, completes the transaction.
@@ -7609,6 +7636,7 @@ mod proof_verification_tests {
             None,
         )
         .await
+        .map_err(AuthError::from)
     }
 
     #[tokio::test]
@@ -7690,6 +7718,7 @@ mod proof_verification_tests {
             body,
         )
         .await
+        .map_err(AuthError::from)
     }
 
     fn patch_user(id: &str) -> crate::protocols::gnap_wire::GnapUserRef {
@@ -7796,6 +7825,43 @@ mod proof_verification_tests {
         let h = dpop_header(key, key, "DELETE", &url, jti);
         svc.delete_transaction_with_proof(dpop, &proof_for_method("DELETE", &h, &url), id, token)
             .await
+            .map_err(AuthError::from)
+    }
+
+    #[tokio::test]
+    async fn refused_continuations_modifications_and_cancels_are_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let (dpop, key) = (manager(), client_key());
+        let (id, _token) = open_pending(&svc, &dpop, &key, "t-0").await;
+        let url = continue_url(&id);
+        let typed = |e: GnapServiceError| {
+            assert!(
+                matches!(&e, GnapServiceError::Refused(r) if r.code == GnapErrorCode::InvalidContinuation),
+                "{e:?}"
+            );
+        };
+        let h = dpop_header(&key, &key, "POST", &url, "t-1");
+        let proof_post = proof(Some(&h), &url);
+        typed(
+            svc.continue_transaction_with_proof(&dpop, &proof_post, &id, "nope", None, None)
+                .await
+                .unwrap_err(),
+        );
+        let h = dpop_header(&key, &key, "PATCH", &url, "t-2");
+        let proof_patch = proof_for_method("PATCH", &h, &url);
+        typed(
+            svc.modify_transaction_with_proof(&dpop, &proof_patch, &id, "nope", &write_request())
+                .await
+                .unwrap_err(),
+        );
+        let h = dpop_header(&key, &key, "DELETE", &url, "t-3");
+        let proof_delete = proof_for_method("DELETE", &h, &url);
+        typed(
+            svc.delete_transaction_with_proof(&dpop, &proof_delete, &id, "nope")
+                .await
+                .unwrap_err(),
+        );
     }
 
     #[tokio::test]

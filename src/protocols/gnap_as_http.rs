@@ -239,7 +239,7 @@ impl GnapAsHttp {
             .await
         {
             Ok(answer) => GnapHttpResponse::json(200, &answer, true),
-            Err(e) => refuse(&e),
+            Err(e) => refuse(&e.into()),
         }
     }
 
@@ -260,7 +260,7 @@ impl GnapAsHttp {
             .await
         {
             Ok(answer) => GnapHttpResponse::json(200, &answer, true),
-            Err(e) => refuse(&e),
+            Err(e) => refuse(&e.into()),
         }
     }
 
@@ -280,7 +280,7 @@ impl GnapAsHttp {
             Ok(()) => {
                 GnapHttpResponse::empty(204, vec![("Cache-Control".into(), "no-store".into())])
             }
-            Err(e) => refuse(&e),
+            Err(e) => refuse(&e.into()),
         }
     }
 
