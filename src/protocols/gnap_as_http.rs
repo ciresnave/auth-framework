@@ -307,7 +307,7 @@ impl GnapAsHttp {
         match rotated {
             // RFC 9635 section 6.1: the new token comes back as `access_token`.
             Ok(answer) => GnapHttpResponse::json(200, &json!({ "access_token": answer }), true),
-            Err(e) => refuse(&e),
+            Err(e) => refuse(&e.into()),
         }
     }
 
@@ -330,7 +330,7 @@ impl GnapAsHttp {
             Ok(()) => {
                 GnapHttpResponse::empty(204, vec![("Cache-Control".into(), "no-store".into())])
             }
-            Err(e) => refuse(&e),
+            Err(e) => refuse(&e.into()),
         }
     }
 }

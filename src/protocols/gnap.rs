@@ -3080,9 +3080,10 @@ impl GnapService {
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
         token_value: &str,
-    ) -> Result<()> {
+    ) -> Result<(), GnapServiceError> {
         self.revoke_token_inner(token_value, Some((dpop, proof)))
             .await
+            .map_err(Into::into)
     }
 
     /// Unit tests only: revoke without a proof. A bound token is refused unless its method is the test one.
@@ -3111,9 +3112,10 @@ impl GnapService {
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
         old_token_value: &str,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<serde_json::Value, GnapServiceError> {
         self.rotate_token_inner(old_token_value, Some((dpop, proof)), None)
             .await
+            .map_err(Into::into)
     }
 
     /// Rotate an issued token and bind the replacement to a new key (RFC 9635 section 6.1.1).
@@ -3124,6 +3126,16 @@ impl GnapService {
     /// since `dpop` and `mtls` define no rotation); a bearer token cannot (`invalid_rotation`). Any failure leaves the token as it
     /// was. The message of every refusal starts with the RFC error code.
     pub async fn rotate_token_key_with_proof(
+        &self,
+        proof: &GnapProof<'_>,
+        old_token_value: &str,
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        self.rotate_token_key_inner(proof, old_token_value)
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn rotate_token_key_inner(
         &self,
         proof: &GnapProof<'_>,
         old_token_value: &str,
@@ -3393,7 +3405,10 @@ impl GnapService {
     }
 
     /// Introspect a token — check if it is valid and return its access rights.
-    pub async fn introspect_token(&self, token_value: &str) -> Result<Option<serde_json::Value>> {
+    pub async fn introspect_token(
+        &self,
+        token_value: &str,
+    ) -> Result<Option<serde_json::Value>, GnapServiceError> {
         let token = match self.issued_tokens.get(token_value).await? {
             Some(t) => t,
             None => return Ok(None),
@@ -3448,15 +3463,15 @@ impl GnapService {
         &self,
         token_value: &str,
         presenting_jwk: &GnapJwk,
-    ) -> Result<bool> {
+    ) -> Result<bool, GnapServiceError> {
         let token = match self.issued_tokens.get(token_value).await? {
             Some(t) => t,
-            None => return Err(AuthError::validation("Token not found")),
+            None => return Err(AuthError::validation("Token not found").into()),
         };
 
         let now = self.now();
         if now >= token.expires_at {
-            return Err(AuthError::validation("Token has expired"));
+            return Err(AuthError::validation("Token has expired").into());
         }
 
         match &token.key_thumbprint {
@@ -6996,7 +7011,9 @@ mod proof_verification_tests {
         svc.introspect_token(token).await.unwrap().is_some()
     }
 
-    fn refused_with<T: std::fmt::Debug>(result: Result<T>) -> String {
+    fn refused_with<T: std::fmt::Debug, E: std::fmt::Display + std::fmt::Debug>(
+        result: std::result::Result<T, E>,
+    ) -> String {
         result.expect_err("the request must be refused").to_string()
     }
 
@@ -9589,7 +9606,11 @@ mod httpsig_proof_tests {
         format!("{h}.{p}.{}", b64(sig.as_ref()))
     }
 
-    async fn rotate_key(svc: &GnapService, body: &str, token: &str) -> Result<serde_json::Value> {
+    async fn rotate_key(
+        svc: &GnapService,
+        body: &str,
+        token: &str,
+    ) -> Result<serde_json::Value, crate::protocols::gnap_wire::GnapServiceError> {
         let auth = format!("GNAP {token}");
         let headers = [("Authorization", auth.as_str())];
         let proof = GnapProof {
@@ -9835,6 +9856,22 @@ mod httpsig_proof_tests {
             .to_string();
         assert!(err.contains("key_rotation_not_supported"), "{err}");
         assert!(svc.introspect_token(&token).await.unwrap().is_some());
+    }
+
+    /// A refused token-management call returns the typed `GnapError`.
+    #[tokio::test]
+    async fn token_management_refusals_are_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let key = signer();
+        let issued = svc.handle_transaction(request(&key, "test")).await.unwrap();
+        let token = issued["access_token"]["value"].as_str().unwrap();
+        let refused = rotate_key(&svc, "x.y.z", token).await;
+        assert!(
+            matches!(&refused, Err(GnapServiceError::Refused(e))
+                if e.code == GnapErrorCode::from_code("key_rotation_not_supported")),
+            "{refused:?}"
+        );
     }
 
     #[tokio::test]
