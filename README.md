@@ -12,6 +12,7 @@ Security-first • Feature-rich • Batteries-included • Release candidate
 [![Security Policy](https://img.shields.io/badge/security-policy-blue.svg)](SECURITY.md)
 [![OAuth 2.1](https://img.shields.io/badge/OAuth-2.1-blue.svg)](https://oauth.net/2.1/)
 [![CI](https://github.com/ciresnave/auth-framework/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/ciresnave/auth-framework/actions/workflows/ci-cd.yml)
+[![Listed on ValtersIT IT Projects](https://www.valtersit.com/it-projects/badge.svg)](https://www.valtersit.com/it-projects/)
 
 ## ⚡ Quick Start - Get Running in Seconds
 
