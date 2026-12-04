@@ -93,7 +93,9 @@ jobs:
           sudo apt-get install -y libpq-dev libssl-dev pkg-config
 
       - name: Installer tests (offline)
-        run: bash scripts/test-install.sh
+        run: |
+          bash scripts/test-install.sh
+          pwsh -NoProfile -File scripts/test-install.ps1
 
       - name: Check formatting
         run: cargo fmt --all -- --check

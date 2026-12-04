@@ -78,6 +78,13 @@ check "re-install exits 0 (rc=$RC)" [ "$RC" -eq 0 ]
 check "re-install keeps the existing config" \
     [ "$(cat "$WORK/again/home/.config/authframework/config.toml")" = 'secret_key = "operator-value"' ]
 
+mkdir -p "$WORK/isdir/home/.config/authframework/config.toml"
+run_installer isdir
+check "config path that is not a file fails the install (rc=$RC)" [ "$RC" -ne 0 ]
+check "config path that is not a file says why" says "not a regular file"
+check "no temporary config left behind"     [ -z "$(find "$WORK/fresh/home/.config/authframework" -name 'config.toml.*')" ]
+check "curl calls carry a total timeout"     [ -z "$(grep -E '(^|[ (!])curl -s' "$HERE/install.sh" | grep -v -e '--max-time' -e '^#')" ]
+
 run_installer noapi STUB_API_FAILS=1
 check "failed version lookup exits non-zero (rc=$RC)" [ "$RC" -ne 0 ]
 check "failed version lookup says why" says "Failed to get latest version"
