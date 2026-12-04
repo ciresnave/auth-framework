@@ -441,23 +441,9 @@ fn refuse(e: &AuthError) -> GnapHttpResponse {
         }
         return response;
     }
-    if m.contains("too_fast") {
-        // RFC 9635 section 3.6; the continuation token is still good, so the client may retry.
-        error(429, "too_fast", "poll again after the announced wait")
-    } else if m.contains("denied by the resource owner") {
-        error(403, "user_denied", "the resource owner denied the request")
-    } else if m.contains("invalid continuation") {
-        // Every refused continuation reads the same: a client cannot tell an unknown transaction
-        // from a wrong token, a spent token or a wrong interaction reference.
-        error(
-            401,
-            "invalid_continuation",
-            "the continuation request was refused",
-        )
-    } else if m.contains("proof") || m.contains("client key required") {
+    // What is left is a refusal with no code of its own: lower layers and the "not found" messages.
+    if m.contains("proof") || m.contains("client key required") {
         unauthorized()
-    } else if m.contains("access denied") {
-        error(403, "request_denied", "the request was denied")
     } else if m.contains("not found") {
         error(404, "unknown_request", "no such token")
     } else {
