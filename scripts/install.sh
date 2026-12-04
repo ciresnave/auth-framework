@@ -30,7 +30,8 @@ print_success() {
 }
 
 print_error() {
-    echo -e "${RED}✗${NC} $1"
+    # stderr: errors raised inside $(...) must reach the user, not the captured value.
+    echo -e "${RED}✗${NC} $1" >&2
 }
 
 print_warning() {
@@ -87,7 +88,8 @@ detect_platform() {
 
 get_latest_version() {
     local VERSION
-    VERSION=$(curl -s "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    # `|| true` below: without it set -e ends the script before the message can be printed.
+    VERSION=$(curl -s "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/') || true
     
     if [ -z "$VERSION" ]; then
         print_error "Failed to get latest version"
@@ -179,6 +181,12 @@ create_sample_config() {
     print_info "Creating sample configuration..."
     
     mkdir -p "$CONFIG_DIR"
+
+    # A re-run (upgrade) must not replace the operator's settings or secret_key.
+    if [ -e "${CONFIG_DIR}/config.toml" ]; then
+        print_info "Keeping the existing configuration at ${CONFIG_DIR}/config.toml"
+        return
+    fi
     
     cat > "${CONFIG_DIR}/config.toml" << 'EOF'
 # AuthFramework Configuration File
@@ -294,11 +302,11 @@ print_usage_instructions() {
     echo "     \$ auth-framework-admin --help"
     echo ""
     echo -e "${BLUE}Systemd Service:${NC}"
-    if [ -d "/etc/systemd/system" ]; then
+    if [ -f "/etc/systemd/system/authframework.service" ]; then
         echo "  \$ sudo systemctl start authframework"
         echo "  \$ sudo systemctl enable authframework"
     else
-        echo "  Systemd not available on this system"
+        echo "  No systemd service was created"
     fi
     echo ""
     echo -e "${BLUE}Documentation:${NC}"
@@ -345,7 +353,8 @@ main() {
     create_sample_config
     
     # Create systemd service (if applicable)
-    if [ "$OS" = "linux" ]; then
+    # Ask only on a terminal: under `curl ... | bash`, stdin is this script, not the user.
+    if [ "$OS" = "linux" ] && [ -t 0 ]; then
         read -p "Create systemd service? (y/N) " -n 1 -r
         echo
         if [[ $REPLY =~ ^[Yy]$ ]]; then

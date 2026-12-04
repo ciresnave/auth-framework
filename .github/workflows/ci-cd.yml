@@ -92,6 +92,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libpq-dev libssl-dev pkg-config
 
+      - name: Installer tests (offline)
+        run: bash scripts/test-install.sh
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
