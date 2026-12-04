@@ -2045,7 +2045,7 @@ impl GnapService {
         // Validate that the request asks for something
         if request.access_token_request.is_none() && request.subject.is_none() {
             return Err(AuthError::validation(
-                "GNAP request must include at least one of access_token or subject",
+                "invalid_request: GNAP request must include at least one of access_token or subject",
             ));
         }
 
@@ -2602,17 +2602,17 @@ impl GnapService {
             .await?;
         if modification.client.is_some() {
             return Err(AuthError::validation(
-                "GNAP modification must not carry a client (key rotation is not supported)",
+                "invalid_request: GNAP modification must not carry a client (key rotation is not supported)",
             ));
         }
         if modification.interact.is_some() {
             return Err(AuthError::validation(
-                "GNAP modification must not change the interaction",
+                "invalid_request: GNAP modification must not change the interaction",
             ));
         }
         if !matches!(txn.state, GnapTransactionState::Pending) {
             return Err(AuthError::validation(
-                "GNAP transaction cannot be modified: it is not pending",
+                "invalid_request: GNAP transaction cannot be modified: it is not pending",
             ));
         }
         if let Some(requests) = &modification.access_token_request {
@@ -7881,6 +7881,37 @@ mod proof_verification_tests {
         let proof_delete = proof_for_method("DELETE", &h, &url);
         typed(
             svc.delete_transaction_with_proof(&dpop, &proof_delete, &id, "nope")
+                .await
+                .unwrap_err(),
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_requests_and_modifications_are_typed_invalid_request() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let (dpop, key) = (manager(), client_key());
+        let invalid = |e: GnapServiceError| {
+            assert!(
+                matches!(&e, GnapServiceError::Refused(r) if r.code == GnapErrorCode::InvalidRequest),
+                "{e:?}"
+            );
+        };
+        let mut empty = request(&key, "dpop", true);
+        empty.access_token_request = None;
+        empty.subject = None;
+        invalid(
+            svc.handle_transaction_with_proof(&dpop, &proof(None, URI), empty)
+                .await
+                .unwrap_err(),
+        );
+        let (id, token) = open_pending(&svc, &dpop, &key, "m-0").await;
+        let url = continue_url(&id);
+        let h = dpop_header(&key, &key, "PATCH", &url, "m-1");
+        let patch = proof_for_method("PATCH", &h, &url);
+        let with_client = request(&key, "dpop", true);
+        invalid(
+            svc.modify_transaction_with_proof(&dpop, &patch, &id, &token, &with_client)
                 .await
                 .unwrap_err(),
         );
