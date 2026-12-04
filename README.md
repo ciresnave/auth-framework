@@ -18,18 +18,14 @@ Security-first • Feature-rich • Batteries-included • Release candidate
 
 **No Rust installation required!** Use our precompiled binaries:
 
-> **Checked 2026-11-19 against release v0.6.0-rc217: the two one-line installers below do NOT work on `main` yet; the day PR that merges this change fixes the asset names (not yet run end to end).**
-> `scripts/install.sh` requests `authframework-<tag>-<target>.tar.gz` (HTTP 404: no such asset), while the
-> release publishes `auth-framework-<os>-<arch>.tar.gz` (for example `auth-framework-linux-x86_64.tar.gz`,
-> HTTP 200) and `auth-framework-windows-x86_64.zip`. Until that PR is merged, download the archive for
-> your platform from the [Releases page](https://github.com/ciresnave/auth-framework/releases), or use
-> `cargo add auth-framework` (see Quick Start below). The Docker line has not been run (it needs a tag).
+> Checked 2026-12-04 with release v0.6.0-rc341: `install.sh` on Linux (x86_64 musl, aarch64 glibc and musl);
+> earlier releases: Linux x86_64 glibc, and `install.ps1` on Windows x86_64 without admin rights. macOS and Windows as Administrator have not been run. The Docker line has not been run (it needs a tag).
 
 ```bash
-# Linux/macOS - One-line installation (broken, see above)
+# Linux/macOS - One-line installation
 curl -sSL https://raw.githubusercontent.com/ciresnave/auth-framework/main/scripts/install.sh | bash
 
-# Windows PowerShell - One command (also broken, see above)
+# Windows PowerShell - One command
 iwr -useb https://raw.githubusercontent.com/ciresnave/auth-framework/main/scripts/install.ps1 | iex
 
 # Docker - Instant deployment
