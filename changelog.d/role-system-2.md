@@ -1,0 +1,1 @@
+**Breaking:** `enhanced-rbac` now uses `role-system` 2.0, which dates with `jiff` instead of `chrono`. Its types are re-exported from `authorization_enhanced`, so code naming them or their date fields must move to 2.0.
