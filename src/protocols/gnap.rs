@@ -29,7 +29,7 @@ use crate::protocols::gnap_store::{
 };
 use crate::protocols::gnap_wire::{
     GnapAccess, GnapAccessObject, GnapAccessTokenRequest, GnapAccessTokenRequests, GnapError,
-    GnapErrorCode, GnapUserRef, validate_access_token_requests_with_flags,
+    GnapErrorCode, GnapServiceError, GnapUserRef, validate_access_token_requests_with_flags,
 };
 use crate::server::security::dpop::DpopManager;
 use async_trait::async_trait;
@@ -2027,9 +2027,10 @@ impl GnapService {
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
         request: GnapTransactionRequest,
-    ) -> Result<serde_json::Value> {
-        self.handle_transaction_inner(request, Some((dpop, proof)))
-            .await
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        Ok(self
+            .handle_transaction_inner(request, Some((dpop, proof)))
+            .await?)
     }
 
     async fn handle_transaction_inner(
@@ -2044,7 +2045,7 @@ impl GnapService {
         // Validate that the request asks for something
         if request.access_token_request.is_none() && request.subject.is_none() {
             return Err(AuthError::validation(
-                "GNAP request must include at least one of access_token or subject",
+                "invalid_request: GNAP request must include at least one of access_token or subject",
             ));
         }
 
@@ -2317,15 +2318,16 @@ impl GnapService {
         continue_token: &str,
         interact_ref: Option<&str>,
         interact_hash: Option<&str>,
-    ) -> Result<serde_json::Value> {
-        self.continue_transaction_inner(
-            transaction_id,
-            continue_token,
-            interact_ref,
-            interact_hash,
-            Some((dpop, proof)),
-        )
-        .await
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        Ok(self
+            .continue_transaction_inner(
+                transaction_id,
+                continue_token,
+                interact_ref,
+                interact_hash,
+                Some((dpop, proof)),
+            )
+            .await?)
     }
 
     async fn continue_transaction_inner(
@@ -2581,23 +2583,36 @@ impl GnapService {
         transaction_id: &str,
         continue_token: &str,
         modification: &GnapTransactionRequest,
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        Ok(self
+            .modify_transaction_inner(dpop, proof, transaction_id, continue_token, modification)
+            .await?)
+    }
+
+    async fn modify_transaction_inner(
+        &self,
+        dpop: &DpopManager,
+        proof: &GnapProof<'_>,
+        transaction_id: &str,
+        continue_token: &str,
+        modification: &GnapTransactionRequest,
     ) -> Result<serde_json::Value> {
         let mut txn = self
             .load_for_continuation(transaction_id, continue_token, dpop, proof)
             .await?;
         if modification.client.is_some() {
             return Err(AuthError::validation(
-                "GNAP modification must not carry a client (key rotation is not supported)",
+                "invalid_request: GNAP modification must not carry a client (key rotation is not supported)",
             ));
         }
         if modification.interact.is_some() {
             return Err(AuthError::validation(
-                "GNAP modification must not change the interaction",
+                "invalid_request: GNAP modification must not change the interaction",
             ));
         }
         if !matches!(txn.state, GnapTransactionState::Pending) {
             return Err(AuthError::validation(
-                "GNAP transaction cannot be modified: it is not pending",
+                "invalid_request: GNAP transaction cannot be modified: it is not pending",
             ));
         }
         if let Some(requests) = &modification.access_token_request {
@@ -2626,6 +2641,18 @@ impl GnapService {
     /// already issued its token is gone from the transaction store; revoke that token through
     /// its management URI.
     pub async fn delete_transaction_with_proof(
+        &self,
+        dpop: &DpopManager,
+        proof: &GnapProof<'_>,
+        transaction_id: &str,
+        continue_token: &str,
+    ) -> Result<(), GnapServiceError> {
+        Ok(self
+            .delete_transaction_inner(dpop, proof, transaction_id, continue_token)
+            .await?)
+    }
+
+    async fn delete_transaction_inner(
         &self,
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
@@ -2683,7 +2710,7 @@ impl GnapService {
         &self,
         transaction_id: &str,
         subject_id: Option<&str>,
-    ) -> Result<GnapInteractionCompletion> {
+    ) -> Result<GnapInteractionCompletion, GnapServiceError> {
         let endpoint = &self.grant_url();
         self.update_transaction(transaction_id, |txn| {
             // read per attempt: a retry after a later approval must not stamp an earlier time
@@ -2723,6 +2750,7 @@ impl GnapService {
             }
         })
         .await
+        .map_err(Into::into)
     }
 
     /// Deliver the `push` callback of an approved transaction (RFC 9635 section 4.2.2): the one-time
@@ -2949,40 +2977,45 @@ impl GnapService {
 
     /// Mark a pending transaction as being processed (RFC 9635 section 1.5): it keeps answering polls as
     /// pending, and can still be approved or denied, but a PATCH is refused.
-    pub async fn begin_processing(&self, transaction_id: &str) -> Result<()> {
+    pub async fn begin_processing(&self, transaction_id: &str) -> Result<(), GnapServiceError> {
         self.update_transaction(transaction_id, |txn| match txn.state {
             GnapTransactionState::Pending => {
                 txn.state = GnapTransactionState::Processing;
                 Ok(())
             }
-            _ => Err(AuthError::validation(
+            _ => Err(GnapError::new(
+                GnapErrorCode::InvalidRequest,
                 "the transaction is not pending, so it cannot start processing",
             )),
         })
         .await?
+        .map_err(Into::into)
     }
 
     /// Finalize a transaction (RFC 9635 section 1.5): its next continuation is refused and removes it.
     /// Refused for a transaction that is already approved (its token is still to be issued) or denied.
-    pub async fn finalize_transaction(&self, transaction_id: &str) -> Result<()> {
+    pub async fn finalize_transaction(&self, transaction_id: &str) -> Result<(), GnapServiceError> {
         self.update_transaction(transaction_id, |txn| match txn.state {
             GnapTransactionState::Pending | GnapTransactionState::Processing => {
                 txn.state = GnapTransactionState::Finalized;
                 Ok(())
             }
-            _ => Err(AuthError::validation(
+            _ => Err(GnapError::new(
+                GnapErrorCode::InvalidRequest,
                 "only a pending or processing transaction can be finalized",
             )),
         })
         .await?
+        .map_err(Into::into)
     }
 
     /// Deny a pending transaction
-    pub async fn deny_transaction(&self, transaction_id: &str) -> Result<()> {
+    pub async fn deny_transaction(&self, transaction_id: &str) -> Result<(), GnapServiceError> {
         self.update_transaction(transaction_id, |txn| {
             txn.state = GnapTransactionState::Denied;
         })
         .await
+        .map_err(Into::into)
     }
 
     // ── Token Management (draft §6) ─────────────────────────────────────
@@ -3074,9 +3107,10 @@ impl GnapService {
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
         token_value: &str,
-    ) -> Result<()> {
+    ) -> Result<(), GnapServiceError> {
         self.revoke_token_inner(token_value, Some((dpop, proof)))
             .await
+            .map_err(Into::into)
     }
 
     /// Unit tests only: revoke without a proof. A bound token is refused unless its method is the test one.
@@ -3105,9 +3139,10 @@ impl GnapService {
         dpop: &DpopManager,
         proof: &GnapProof<'_>,
         old_token_value: &str,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<serde_json::Value, GnapServiceError> {
         self.rotate_token_inner(old_token_value, Some((dpop, proof)), None)
             .await
+            .map_err(Into::into)
     }
 
     /// Rotate an issued token and bind the replacement to a new key (RFC 9635 section 6.1.1).
@@ -3118,6 +3153,16 @@ impl GnapService {
     /// since `dpop` and `mtls` define no rotation); a bearer token cannot (`invalid_rotation`). Any failure leaves the token as it
     /// was. The message of every refusal starts with the RFC error code.
     pub async fn rotate_token_key_with_proof(
+        &self,
+        proof: &GnapProof<'_>,
+        old_token_value: &str,
+    ) -> Result<serde_json::Value, GnapServiceError> {
+        self.rotate_token_key_inner(proof, old_token_value)
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn rotate_token_key_inner(
         &self,
         proof: &GnapProof<'_>,
         old_token_value: &str,
@@ -3387,7 +3432,10 @@ impl GnapService {
     }
 
     /// Introspect a token — check if it is valid and return its access rights.
-    pub async fn introspect_token(&self, token_value: &str) -> Result<Option<serde_json::Value>> {
+    pub async fn introspect_token(
+        &self,
+        token_value: &str,
+    ) -> Result<Option<serde_json::Value>, GnapServiceError> {
         let token = match self.issued_tokens.get(token_value).await? {
             Some(t) => t,
             None => return Ok(None),
@@ -3442,15 +3490,15 @@ impl GnapService {
         &self,
         token_value: &str,
         presenting_jwk: &GnapJwk,
-    ) -> Result<bool> {
+    ) -> Result<bool, GnapServiceError> {
         let token = match self.issued_tokens.get(token_value).await? {
             Some(t) => t,
-            None => return Err(AuthError::validation("Token not found")),
+            None => return Err(AuthError::validation("Token not found").into()),
         };
 
         let now = self.now();
         if now >= token.expires_at {
-            return Err(AuthError::validation("Token has expired"));
+            return Err(AuthError::validation("Token has expired").into());
         }
 
         match &token.key_thumbprint {
@@ -4858,6 +4906,34 @@ mod tests {
         assert!(err.contains(INVALID_CONTINUATION), "{err}");
         assert_eq!(service.transactions.count().await.unwrap(), 0);
         assert!(service.finalize_transaction(&id).await.is_err());
+    }
+
+    /// A refused owner-side call returns the typed `GnapError`, not a string to be parsed.
+    #[tokio::test]
+    async fn state_refusals_are_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let service = test_service();
+        let mut req = GnapTransactionRequest::builder()
+            .client(test_client_info(test_ec_jwk()))
+            .subject_formats(vec!["opaque".into()])
+            .build();
+        req.interact = Some(GnapInteractionRequirements {
+            start: vec!["redirect".to_string()],
+            finish: None,
+            hints: None,
+        });
+        service.handle_transaction(req).await.unwrap();
+        let id = service.test_first_txn().await.id;
+        service.begin_processing(&id).await.unwrap();
+        for refused in [service.begin_processing(&id).await, {
+            service.finalize_transaction(&id).await.unwrap();
+            service.finalize_transaction(&id).await
+        }] {
+            assert!(
+                matches!(&refused, Err(GnapServiceError::Refused(e)) if e.code == GnapErrorCode::InvalidRequest),
+                "{refused:?}"
+            );
+        }
     }
 
     /// RFC 9635 section 3.6: a refusal the service makes about a client's key material is a typed `GnapError`
@@ -6885,6 +6961,7 @@ mod proof_verification_tests {
         let header = dpop_header(key, key, "POST", URI, jti);
         svc.handle_transaction_with_proof(dpop, &proof(Some(&header), URI), request)
             .await
+            .map_err(AuthError::from)
     }
 
     #[tokio::test]
@@ -6962,7 +7039,9 @@ mod proof_verification_tests {
         svc.introspect_token(token).await.unwrap().is_some()
     }
 
-    fn refused_with<T: std::fmt::Debug>(result: Result<T>) -> String {
+    fn refused_with<T: std::fmt::Debug, E: std::fmt::Display + std::fmt::Debug>(
+        result: std::result::Result<T, E>,
+    ) -> String {
         result.expect_err("the request must be refused").to_string()
     }
 
@@ -7119,7 +7198,8 @@ mod proof_verification_tests {
                 &proof(None, URI),
                 request(&key, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof required"), "{msg}");
     }
@@ -7136,7 +7216,8 @@ mod proof_verification_tests {
                 &proof(Some(&forged), URI),
                 request(&victim, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
         // The attacker's own proof, naming the attacker's own key, is fine: the key is the
@@ -7161,7 +7242,8 @@ mod proof_verification_tests {
                 &proof(Some(&other_uri), URI),
                 request(&key, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
         let other_method = dpop_header(&key, &key, "GET", URI, "jti-method");
@@ -7171,7 +7253,8 @@ mod proof_verification_tests {
                 &proof(Some(&other_method), URI),
                 request(&key, "dpop", false),
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
     }
@@ -7189,7 +7272,7 @@ mod proof_verification_tests {
             .await
         };
         go().await.unwrap();
-        assert!(refusal(go().await).contains("proof invalid"));
+        assert!(refusal(go().await.map_err(AuthError::from)).contains("proof invalid"));
     }
 
     #[tokio::test]
@@ -7210,7 +7293,8 @@ mod proof_verification_tests {
                     &proof(Some(&header), URI),
                     request(&key, method, false),
                 )
-                .await,
+                .await
+                .map_err(AuthError::from),
             );
             assert!(
                 msg.contains("proof method not supported"),
@@ -7345,7 +7429,8 @@ mod proof_verification_tests {
                 Some(&iref),
                 None,
             )
-            .await,
+            .await
+            .map_err(AuthError::from),
         );
         assert!(msg.contains("proof invalid"), "{msg}");
         // The key's own proof, with the same token, completes the transaction.
@@ -7558,6 +7643,7 @@ mod proof_verification_tests {
             None,
         )
         .await
+        .map_err(AuthError::from)
     }
 
     #[tokio::test]
@@ -7639,6 +7725,7 @@ mod proof_verification_tests {
             body,
         )
         .await
+        .map_err(AuthError::from)
     }
 
     fn patch_user(id: &str) -> crate::protocols::gnap_wire::GnapUserRef {
@@ -7745,6 +7832,89 @@ mod proof_verification_tests {
         let h = dpop_header(key, key, "DELETE", &url, jti);
         svc.delete_transaction_with_proof(dpop, &proof_for_method("DELETE", &h, &url), id, token)
             .await
+            .map_err(AuthError::from)
+    }
+
+    #[tokio::test]
+    async fn a_refused_transaction_request_is_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let (dpop, key) = (manager(), client_key());
+        // No proof header at all.
+        let refused = svc
+            .handle_transaction_with_proof(&dpop, &proof(None, URI), request(&key, "dpop", true))
+            .await;
+        assert!(
+            matches!(&refused, Err(GnapServiceError::Refused(r)) if r.code == GnapErrorCode::InvalidClient),
+            "{refused:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn refused_continuations_modifications_and_cancels_are_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let (dpop, key) = (manager(), client_key());
+        let (id, _token) = open_pending(&svc, &dpop, &key, "t-0").await;
+        let url = continue_url(&id);
+        let typed = |e: GnapServiceError| {
+            assert!(
+                matches!(&e, GnapServiceError::Refused(r) if r.code == GnapErrorCode::InvalidContinuation),
+                "{e:?}"
+            );
+        };
+        let h = dpop_header(&key, &key, "POST", &url, "t-1");
+        let proof_post = proof(Some(&h), &url);
+        typed(
+            svc.continue_transaction_with_proof(&dpop, &proof_post, &id, "nope", None, None)
+                .await
+                .unwrap_err(),
+        );
+        let h = dpop_header(&key, &key, "PATCH", &url, "t-2");
+        let proof_patch = proof_for_method("PATCH", &h, &url);
+        typed(
+            svc.modify_transaction_with_proof(&dpop, &proof_patch, &id, "nope", &write_request())
+                .await
+                .unwrap_err(),
+        );
+        let h = dpop_header(&key, &key, "DELETE", &url, "t-3");
+        let proof_delete = proof_for_method("DELETE", &h, &url);
+        typed(
+            svc.delete_transaction_with_proof(&dpop, &proof_delete, &id, "nope")
+                .await
+                .unwrap_err(),
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_requests_and_modifications_are_typed_invalid_request() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let (dpop, key) = (manager(), client_key());
+        let invalid = |e: GnapServiceError| {
+            assert!(
+                matches!(&e, GnapServiceError::Refused(r) if r.code == GnapErrorCode::InvalidRequest),
+                "{e:?}"
+            );
+        };
+        let mut empty = request(&key, "dpop", true);
+        empty.access_token_request = None;
+        empty.subject = None;
+        invalid(
+            svc.handle_transaction_with_proof(&dpop, &proof(None, URI), empty)
+                .await
+                .unwrap_err(),
+        );
+        let (id, token) = open_pending(&svc, &dpop, &key, "m-0").await;
+        let url = continue_url(&id);
+        let h = dpop_header(&key, &key, "PATCH", &url, "m-1");
+        let patch = proof_for_method("PATCH", &h, &url);
+        let with_client = request(&key, "dpop", true);
+        invalid(
+            svc.modify_transaction_with_proof(&dpop, &patch, &id, &token, &with_client)
+                .await
+                .unwrap_err(),
+        );
     }
 
     #[tokio::test]
@@ -9203,6 +9373,7 @@ mod httpsig_proof_tests {
         let dpop = DpopManager::new(SecureJwtValidator::new(SecureJwtConfig::default()).unwrap());
         svc.handle_transaction_with_proof(&dpop, &proof, request(key, method))
             .await
+            .map_err(AuthError::from)
     }
 
     fn proof_of<'a>(headers: &'a [(&'a str, &'a str)]) -> GnapProof<'a> {
@@ -9489,6 +9660,7 @@ mod httpsig_proof_tests {
         let dpop = DpopManager::new(SecureJwtValidator::new(SecureJwtConfig::default()).unwrap());
         svc.handle_transaction_with_proof(&dpop, &proof, request(key, "jws"))
             .await
+            .map_err(AuthError::from)
     }
 
     #[tokio::test]
@@ -9555,7 +9727,11 @@ mod httpsig_proof_tests {
         format!("{h}.{p}.{}", b64(sig.as_ref()))
     }
 
-    async fn rotate_key(svc: &GnapService, body: &str, token: &str) -> Result<serde_json::Value> {
+    async fn rotate_key(
+        svc: &GnapService,
+        body: &str,
+        token: &str,
+    ) -> Result<serde_json::Value, crate::protocols::gnap_wire::GnapServiceError> {
         let auth = format!("GNAP {token}");
         let headers = [("Authorization", auth.as_str())];
         let proof = GnapProof {
@@ -9801,6 +9977,22 @@ mod httpsig_proof_tests {
             .to_string();
         assert!(err.contains("key_rotation_not_supported"), "{err}");
         assert!(svc.introspect_token(&token).await.unwrap().is_some());
+    }
+
+    /// A refused token-management call returns the typed `GnapError`.
+    #[tokio::test]
+    async fn token_management_refusals_are_typed() {
+        use crate::protocols::gnap_wire::{GnapErrorCode, GnapServiceError};
+        let svc = service();
+        let key = signer();
+        let issued = svc.handle_transaction(request(&key, "test")).await.unwrap();
+        let token = issued["access_token"]["value"].as_str().unwrap();
+        let refused = rotate_key(&svc, "x.y.z", token).await;
+        assert!(
+            matches!(&refused, Err(GnapServiceError::Refused(e))
+                if e.code == GnapErrorCode::from_code("key_rotation_not_supported")),
+            "{refused:?}"
+        );
     }
 
     #[tokio::test]

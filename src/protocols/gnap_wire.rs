@@ -604,6 +604,43 @@ pub struct GnapError {
     pub description: Option<String>,
 }
 
+/// Why a `GnapService` call failed: a protocol refusal, or anything else (a store failure, say).
+#[derive(Debug, thiserror::Error)]
+pub enum GnapServiceError {
+    /// A refusal with its RFC 9635 section 3.6 code.
+    #[error("{0}")]
+    Refused(GnapError),
+    /// Any other failure.
+    #[error(transparent)]
+    Other(crate::errors::AuthError),
+}
+
+impl From<GnapError> for GnapServiceError {
+    fn from(error: GnapError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<crate::errors::AuthError> for GnapServiceError {
+    fn from(error: crate::errors::AuthError) -> Self {
+        if let crate::errors::AuthError::Validation { message } = &error
+            && let Some(typed) = GnapError::from_service_message(message)
+        {
+            return Self::Refused(typed);
+        }
+        Self::Other(error)
+    }
+}
+
+impl From<GnapServiceError> for crate::errors::AuthError {
+    fn from(error: GnapServiceError) -> Self {
+        match error {
+            GnapServiceError::Refused(refusal) => refusal.into(),
+            GnapServiceError::Other(other) => other,
+        }
+    }
+}
+
 /// The service reports errors as [`AuthError`]; a typed one travels as a validation error whose message starts with
 /// the registered code and a colon, which [`GnapError::from_service_message`] reads back (same code, same
 /// description), so the AS layer answers with the code the service chose.
