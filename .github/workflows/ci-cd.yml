@@ -466,6 +466,9 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
 
+      - name: Fail on expired advisory ignores
+        run: bash scripts/check-deny-expiry.sh deny.toml
+
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
 
