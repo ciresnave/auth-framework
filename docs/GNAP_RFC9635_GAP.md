@@ -95,7 +95,7 @@ Nothing claims a method it does not verify: an unlisted or unverifiable method i
 
 ### 9 Discovery
 
-**Partly done.** `OPTIONS` on the grant endpoint answers the 9.2 document (`GnapAsHttp`, `src/protocols/gnap_as_http.rs`), listing only what is verified today (`dpop`, `httpsig`, `jwsd` and `jws` proofs, `redirect` start and finish, key rotation for `jws`, `jwsd` and `httpsig` tokens). **Missing:** the RS-first method (9.1).
+**Done.** `OPTIONS` on the grant endpoint answers the 9.2 document (`GnapAsHttp`, `src/protocols/gnap_as_http.rs`), listing only what is verified today (`dpop`, `httpsig`, `jwsd` and `jws` proofs, `redirect` start and finish, key rotation for `jws`, `jwsd` and `httpsig` tokens). RS-first (9.1): `GnapChallenge` (`src/protocols/gnap_challenge.rs`) writes the resource server's `401` `WWW-Authenticate: GNAP` answer and reads it for a client, with the `referrer` check (`tests/gnap_rs_first.rs`). The crate protects no resource itself, so the integrator sends it. An `access` reference is carried, but this AS does not yet accept a string reference in a grant request (8.1).
 
 ### 10 and 11
 

@@ -777,7 +777,7 @@ impl GnapService {
     pub async fn resolve_client_reference(
         &self,
         mut request: serde_json::Value,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<serde_json::Value, crate::protocols::gnap_wire::GnapServiceError> {
         let Some(id) = request
             .get("client")
             .and_then(serde_json::Value::as_str)
@@ -1314,7 +1314,7 @@ impl GnapService {
         client: &Option<GnapClientInfo>,
         proof_message: Option<&[u8]>,
         proof_signature: Option<&[u8]>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<String>, crate::protocols::gnap_wire::GnapServiceError> {
         let client = match client {
             Some(c) => c,
             None => return Ok(None),
@@ -1330,7 +1330,8 @@ impl GnapService {
             other => {
                 return Err(AuthError::validation(format!(
                     "invalid_client: GNAP proof method not supported: {other}"
-                )));
+                ))
+                .into());
             }
         }
 
@@ -1342,10 +1343,9 @@ impl GnapService {
         // method, which checks nothing, passes, and only in test builds.
         let _ = (proof_message, proof_signature);
         if !cfg!(test) || key.proof != "test" {
-            return Err(AuthError::validation(format!(
-                "{PROOF_NOT_SUPPORTED}: {}",
-                key.proof
-            )));
+            return Err(
+                AuthError::validation(format!("{PROOF_NOT_SUPPORTED}: {}", key.proof)).into(),
+            );
         }
 
         Ok(Some(thumbprint))
