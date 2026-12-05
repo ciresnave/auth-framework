@@ -186,7 +186,7 @@ impl GnapAsHttp {
         // RFC 9635 section 2.3.1: a `client` that is an `instance_id` is read as the client it was issued for.
         let body = match self.service.resolve_client_reference(body).await {
             Ok(v) => v,
-            Err(e) => return refuse(&e),
+            Err(e) => return refuse(&e.into()),
         };
         let Ok(request) = serde_json::from_value::<GnapTransactionRequest>(body) else {
             return error(400, "invalid_request", "request body is not a GNAP request");
