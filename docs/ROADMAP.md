@@ -283,9 +283,8 @@ and crates.io; both are direct dependencies of this crate, `Cargo.toml` lines 22
 - [ ] `totp-lite` 2.0.1 (already the newest release) pulls `hmac` 0.12.1 and `sha1` 0.10.7, while the tree also carries `hmac` 0.13.0 and `sha1` 0.11.0 for
   other users. Options: an in-crate RFC 6238 implementation on the current `hmac` and `sha1` (with the RFC 6238 test vectors), or drop the crate. Replacement
   crates are an ASK.
-- [ ] `tokio-cron-scheduler` 0.15.1 (already the newest release) pulls `croner` 3.0.1 (newest 4.0.3), `strum` 0.27.2 (0.28.0 is also in the tree) and
-  `derive_builder` 0.20.2, itself the newest release, which pins `darling` 0.20.11 (newest 0.24.1). Options: replace it, or make it optional. Not
-  gated by a feature today.
+- [x] `tokio-cron-scheduler` removed (2026-12-05): feed updates run on our own tokio interval, which also drops `croner`, `derive_builder` and `darling` 0.20 from
+  that path.
 - [ ] `aes-gcm` 0.10.3 -> 0.11.1 (row above) also moves `aes` 0.8.4, `aead` 0.5.2, `ctr` 0.9.2, `ghash` 0.5.1, `polyval` 0.6.2 and `universal-hash` 0.5.1.
 
 ### Storage and Scaling

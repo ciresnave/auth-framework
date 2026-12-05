@@ -43,12 +43,11 @@
         # testcontainers releases a version that no longer depends on astral-tokio-tar (`cargo tree -i
         # astral-tokio-tar --all-features` is then empty), or when `docker-tests` is dropped.
         { id = "RUSTSEC-2026-0440", reason = "unmaintained, no safe upgrade; only via testcontainers 0.28.0 (newest) behind the test-only docker-tests feature; remove when testcontainers drops it" },
-        # RUSTSEC-2026-0543 (chrono 0.4.45) and RUSTSEC-2026-0555 (chrono-tz 0.10.4): unmaintained, "No safe upgrade
-        # is available"; maintenance advisories, not vulnerabilities. EXPIRES 2027-01-16: renewed once, no second
-        # renewal. Owner: auth-framework lane. Exit: ROADMAP rows CH1-CH3; remove each entry when its crate
+        # RUSTSEC-2026-0543 (chrono 0.4.45): unmaintained, "No safe upgrade
+        # is available"; a maintenance advisory, not a vulnerability. EXPIRES 2027-01-16: renewed once, no second
+        # renewal. Owner: auth-framework lane. Exit: ROADMAP rows CH1-CH3; remove the entry when the crate
         # is out of Cargo.lock.
         { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no safe upgrade; maintenance advisory, not a vulnerability; renewed once (PM, CireSnave 2026-12-04, board 553 A); expires 2027-01-16; migration rows auth-framework ROADMAP row CH3 due 2027-01-15" },
-        { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, no safe upgrade; maintenance advisory, not a vulnerability; renewed once (PM, CireSnave 2026-12-04, board 555 A); expires 2027-01-16; migration rows auth-framework ROADMAP rows CH1 due 2026-12-11 and CH2 due 2026-12-18" },
     ]
 
 [licenses]

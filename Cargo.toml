@@ -223,7 +223,6 @@
   csv                  = "1.3.1"  # For parsing threat feeds
   dirs                 = "7"  # For finding config directories
   ipnetwork            = "0.21" # For CIDR network parsing
-  tokio-cron-scheduler = "0.15.0" # For automated feed updates
 
   # Hex encoding
   hex = "0.4.3"
