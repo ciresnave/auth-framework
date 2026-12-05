@@ -15,11 +15,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::fs;
-use tokio_cron_scheduler::Job;
 use tracing::{debug, error, info, warn};
 
 #[cfg(test)]
 mod extraction_cap_tests;
+#[cfg(test)]
+mod schedule_tests;
 #[cfg(test)]
 mod tar_extraction_tests;
 
@@ -159,11 +160,50 @@ pub enum FeedFormat {
     Xml,
 }
 
+/// Time between two scheduled downloads of one feed: the feed's own override,
+/// else the global interval, kept between one minute and one year.
+fn feed_period(custom_seconds: Option<u64>, global_seconds: u64) -> Duration {
+    let seconds = custom_seconds.unwrap_or(global_seconds);
+    Duration::from_secs(seconds.clamp(60, 365 * 24 * 3600))
+}
+
+/// Background tasks that are aborted when dropped.
+#[derive(Default)]
+struct ScheduledTasks(Vec<tokio::task::JoinHandle<()>>);
+
+impl ScheduledTasks {
+    /// Run `job` once per `period`, first after one full period. A run that
+    /// overruns its period delays the next one instead of piling up.
+    fn every<F, Fut>(&mut self, period: Duration, mut job: F)
+    where
+        F: FnMut() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.0.push(tokio::spawn(async move {
+            let first = tokio::time::Instant::now() + period;
+            let mut ticks = tokio::time::interval_at(first, period);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticks.tick().await;
+                job().await;
+            }
+        }));
+    }
+}
+
+impl Drop for ScheduledTasks {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
 /// Automated threat intelligence feed manager
 pub struct ThreatFeedManager {
     config: ThreatIntelConfig,
     client: Client,
-    scheduler: Option<tokio_cron_scheduler::JobScheduler>,
+    scheduled: ScheduledTasks,
 }
 
 #[cfg(test)]
@@ -445,12 +485,10 @@ impl ThreatFeedManager {
             .user_agent("AuthFramework-ThreatIntel/1.0")
             .build()?;
 
-        let scheduler = Some(tokio_cron_scheduler::JobScheduler::new().await?);
-
         Ok(Self {
             config,
             client,
-            scheduler,
+            scheduled: ScheduledTasks::default(),
         })
     }
 
@@ -468,13 +506,10 @@ impl ThreatFeedManager {
             .user_agent("AuthFramework-ThreatIntel/1.0")
             .build()?;
 
-        // Scheduler is not initialized in the simple constructor
-        let scheduler = None;
-
         Ok(Self {
             config,
             client,
-            scheduler,
+            scheduled: ScheduledTasks::default(),
         })
     }
 
@@ -578,70 +613,53 @@ impl ThreatFeedManager {
         self.download_all_feeds().await?;
 
         // Production implementation: Set up automated scheduling for threat intelligence feeds
-        self.start_automated_scheduling().await?;
+        self.start_automated_scheduling();
 
         info!("✅ Threat intelligence feeds downloaded and scheduling activated");
 
         Ok(())
     }
 
-    /// Start automated scheduling for threat intelligence feed updates
-    async fn start_automated_scheduling(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(scheduler) = &self.scheduler {
-            info!("Setting up automated threat intelligence feed scheduling...");
+    /// Start one background task per enabled feed that downloads it again every
+    /// period. The tasks stop when the manager is dropped; calling this again
+    /// replaces them.
+    fn start_automated_scheduling(&mut self) {
+        let mut scheduled = ScheduledTasks::default();
 
-            // Schedule threat intelligence updates based on configuration
-            for (feed_name, feed_config) in &self.config.feeds {
-                if feed_config.enabled {
-                    // Convert seconds to hours for better user experience in logs
-                    let update_interval_seconds =
-                        feed_config.custom_interval_seconds.unwrap_or(86400); // Default 24 hours
-                    let update_interval_hours = update_interval_seconds / 3600;
-                    let cron_expression = format!("0 0 */{} * * *", update_interval_hours.max(1)); // Every N hours, minimum 1
-
-                    info!(
-                        "Scheduling '{}' feed updates every {} hours (cron: {})",
-                        feed_name, update_interval_hours, cron_expression
-                    );
-
-                    // Clone necessary data for the closure
-                    let client_clone = self.client.clone();
-                    let config_clone = self.config.clone();
-                    let feed_name_clone = feed_name.clone();
-                    let feed_config_clone = feed_config.clone();
-
-                    // Create the scheduled job
-                    let job = Job::new_async(cron_expression.as_str(), move |_uuid, _l| {
-                        let client = client_clone.clone();
-                        let config = config_clone.clone();
-                        let name = feed_name_clone.clone();
-                        let config_feed = feed_config_clone.clone();
-
-                        Box::pin(async move {
-                            info!("⏰ Scheduled update starting for threat feed: {}", name);
-
-                            match Self::download_feed(&client, &config, &name, &config_feed).await {
-                                Ok(()) => {
-                                    info!("✅ Scheduled update completed for '{}'", name);
-                                }
-                                Err(e) => {
-                                    error!("❌ Scheduled update failed for '{}': {}", name, e);
-                                }
-                            }
-                        })
-                    })?;
-                    scheduler.add(job).await?;
-                }
+        for (feed_name, feed_config) in &self.config.feeds {
+            if !feed_config.enabled {
+                continue;
             }
+            let period = feed_period(
+                feed_config.custom_interval_seconds,
+                self.config.update_interval_seconds,
+            );
+            info!(
+                "Scheduling '{}' feed updates every {} seconds",
+                feed_name,
+                period.as_secs()
+            );
 
-            // Start the scheduler
-            scheduler.start().await?;
-            info!("🚀 Threat intelligence scheduling started successfully");
-        } else {
-            warn!("⚠️ Scheduler not initialized - automated updates disabled");
+            let client = self.client.clone();
+            let config = self.config.clone();
+            let name = feed_name.clone();
+            let feed = feed_config.clone();
+            scheduled.every(period, move || {
+                let client = client.clone();
+                let config = config.clone();
+                let name = name.clone();
+                let feed = feed.clone();
+                async move {
+                    info!("⏰ Scheduled update starting for threat feed: {}", name);
+                    match Self::download_feed(&client, &config, &name, &feed).await {
+                        Ok(()) => info!("✅ Scheduled update completed for '{}'", name),
+                        Err(e) => error!("❌ Scheduled update failed for '{}': {}", name, e),
+                    }
+                }
+            });
         }
 
-        Ok(())
+        self.scheduled = scheduled;
     }
 
     /// Download all enabled feeds immediately
