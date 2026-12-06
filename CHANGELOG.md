@@ -5,6 +5,12 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc96] - 2026-12-06
+
+### Changed
+
+- **Breaking: a credential is accepted only for a subject that has an account record.** An API key always needs its account's record. New `AuthConfig::federated_subjects` (and `SessionManager::with_federated_subjects`) decides whether token and session validation accept a subject with no local record (a federated identity); it is **on by default on this line**, so existing deployments keep working, and `false` refuses such a subject. `AuthConfig` has a new public field, so a struct literal must set it. Tests: `tests/account_record_tests.rs`.
+
 ## [0.5.0-rc95] - 2026-12-06
 
 ### Security

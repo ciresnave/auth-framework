@@ -33,6 +33,10 @@ fn metadata(user_id: &str) -> Vec<u8> {
 #[tokio::test]
 async fn created_api_key_is_not_in_any_key_name() {
     let storage = Arc::new(MemoryStorage::new());
+    storage
+        .store_kv("user:alice", br#"{"active":true}"#, None)
+        .await
+        .unwrap();
     let um = manager(storage.clone());
 
     let key = um.create_api_key("alice", None).await.unwrap();
@@ -54,6 +58,10 @@ async fn created_api_key_is_not_in_any_key_name() {
 #[tokio::test]
 async fn legacy_api_key_name_is_migrated_and_then_gone() {
     let storage = Arc::new(MemoryStorage::new());
+    storage
+        .store_kv("user:bob", br#"{"active":true}"#, None)
+        .await
+        .unwrap();
     let um = manager(storage.clone());
     let key = "ak_legacy_secret_value";
     let legacy = format!("api_key:{key}");
@@ -69,7 +77,9 @@ async fn legacy_api_key_name_is_migrated_and_then_gone() {
         storage.get_kv(&legacy).await.unwrap().is_none(),
         "the legacy key name is deleted once migrated"
     );
-    let names = storage.list_kv_keys("").await.unwrap();
+    // The account record is not a key row.
+    let mut names = storage.list_kv_keys("").await.unwrap();
+    names.retain(|n| n != "user:bob");
     assert!(
         names.iter().all(|n| !n.contains(key)),
         "no key name holds the raw key after migration, got {names:?}"
