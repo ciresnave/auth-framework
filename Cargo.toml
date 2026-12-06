@@ -393,7 +393,7 @@
   # real dependency weight. See
   # `tests::test_bergshamra_feature_choices_are_deliberate` below, which
   # fails if this feature list drifts without updating that reasoning.
-  bergshamra = { version = "0.11", default-features = false, features = [
+  bergshamra = { version = "0.12", default-features = false, features = [
     "aws-lc",
   ], optional = true }
   # Needed directly (not just transitively through bergshamra) to name
