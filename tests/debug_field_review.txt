@@ -1133,6 +1133,9 @@ src/server/security/caep_continuous_access.rs:ReauthenticateChallenge:www_authen
 src/protocols/gnap_interaction.rs:InteractionResponse:user_code | the hand-written Debug prints only whether a code is set, never the code
 src/protocols/gnap_jws.rs:JwsProofError:<tuple> | diagnostic text written by this module (which rule failed, a header field or algorithm name the request itself named); it never carries a key, a signature, a token or a body
 src/protocols/gnap_httpsig.rs:HttpsigError:<tuple> | diagnostic text written by this module (which rule failed, a component or parameter name the request itself named); it never carries a key, a signature or a header value
+src/protocols/gnap_challenge.rs:GnapChallenge:as_uri | sent to any caller in an unauthenticated 401 WWW-Authenticate header (RFC 9635 9.1), not a credential
+src/protocols/gnap_challenge.rs:GnapChallenge:access | sent to any caller in an unauthenticated 401 WWW-Authenticate header (RFC 9635 9.1), not a credential
+src/protocols/gnap_challenge.rs:GnapChallenge:referrer | sent to any caller in an unauthenticated 401 WWW-Authenticate header (RFC 9635 9.1), not a credential
 src/protocols/gnap_wire.rs:GnapAccess:<tuple> | an access right reference string (RFC 9635 8.1): a name both sides know, not a credential
 src/protocols/gnap_wire.rs:GnapKeyRef:<tuple> | a key reference (RFC 9635 7.1.1): an identifier of a key, not the key
 src/protocols/gnap_wire.rs:GnapErrorCode:<tuple> | the text of an extension error code (RFC 9635 3.6): a registered public label

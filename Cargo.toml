@@ -59,7 +59,7 @@
   readme        = "README.md"
   repository    = "https://github.com/ciresnave/auth-framework"
   rust-version  = "1.95"
-  version       = "0.6.0-rc344"
+  version       = "0.6.0-rc345"
 
 [workspace]
   # auth-storage-sqlite shares this crate's Cargo.lock/resolution so it
@@ -223,7 +223,6 @@
   csv                  = "1.3.1"  # For parsing threat feeds
   dirs                 = "7"  # For finding config directories
   ipnetwork            = "0.21" # For CIDR network parsing
-  tokio-cron-scheduler = "0.15.0" # For automated feed updates
 
   # Hex encoding
   hex = "0.4.3"
@@ -256,7 +255,7 @@
   bcrypt = "0.19.0"
 
   # Enterprise RBAC system
-  role-system = { version = "1.1.1", optional = true, features = [
+  role-system = { version = "2.0.0", optional = true, features = [
     "async",
     "audit",
     "persistence",
@@ -511,7 +510,7 @@ pasetors = "0.8.1"
   aws-lc-rs = ["dep:aws-lc-rs"]
   fips-compliance = ["aws-lc-rs"]
 
-  # Enterprise RBAC with role-system v1.0
+  # Enterprise RBAC with role-system 2.x
   enhanced-rbac = ["api-server", "role-system"]
 
   # Additional features referenced in code

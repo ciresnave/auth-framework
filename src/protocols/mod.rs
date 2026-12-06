@@ -6,6 +6,7 @@ pub mod ciba;
 pub mod fido1;
 pub mod gnap;
 pub mod gnap_as_http;
+pub mod gnap_challenge;
 pub mod gnap_consent;
 pub mod gnap_http;
 pub mod gnap_httpsig;
