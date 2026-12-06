@@ -391,8 +391,9 @@ impl UserManager {
                     return Err(AuthError::token("Invalid API key"));
                 }
                 // The key stops working with its account: deactivated or deleted, or the
-                // account's credentials reset after the key was made.
-                crate::auth::ensure_account_active(&*self.storage, user_id, false).await?;
+                // account's credentials reset after the key was made. A key is a local
+                // credential, so its account record must exist.
+                crate::auth::ensure_account_active(&*self.storage, user_id, true).await?;
                 let created_ms = key_info["created_at"]
                     .as_str()
                     .and_then(|s| s.parse::<chrono::DateTime<chrono::Utc>>().ok())

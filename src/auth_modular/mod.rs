@@ -219,7 +219,8 @@ impl AuthFramework {
 
         // Create specialized managers
         let mfa_manager = MfaManager::new(storage.clone());
-        let session_manager = SessionManager::new(storage.clone());
+        let session_manager =
+            SessionManager::new(storage.clone()).with_federated_subjects(config.federated_subjects);
         let user_manager = UserManager::new(
             storage.clone(),
             config.security.password_hash_algorithm.clone(),
@@ -249,7 +250,8 @@ impl AuthFramework {
 
         // Recreate managers that depend on storage
         self.mfa_manager = MfaManager::new(self.storage.clone());
-        self.session_manager = SessionManager::new(self.storage.clone());
+        self.session_manager = SessionManager::new(self.storage.clone())
+            .with_federated_subjects(self.config.federated_subjects);
         self.user_manager = UserManager::new(
             self.storage.clone(),
             self.config.security.password_hash_algorithm.clone(),

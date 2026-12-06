@@ -19,9 +19,20 @@ fn manager(storage: Arc<dyn AuthStorage>) -> Arc<UserManager> {
     Arc::new(UserManager::new(storage, PasswordHashAlgorithm::Argon2))
 }
 
+/// Every key belongs to an account that has a record: these are the accounts the tests use.
+async fn seeded(storage: Arc<dyn AuthStorage>) -> Arc<UserManager> {
+    for id in ["alice", "bob", "pending_user"] {
+        storage
+            .store_kv(&format!("user:{id}"), br#"{"active":true}"#, None)
+            .await
+            .unwrap();
+    }
+    manager(storage)
+}
+
 /// Rotation retires the old key, refuses a revoked one, and has one winner under real concurrency.
 async fn rotation_contract(storage: Arc<dyn AuthStorage>) {
-    let um = manager(storage);
+    let um = seeded(storage).await;
 
     // Plain rotation.
     let old = um.create_api_key("alice", None).await.unwrap();

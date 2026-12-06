@@ -22,6 +22,7 @@ async fn test_jwt_rfc7519_compliance() {
     let _env = TestEnvironmentGuard::new().with_jwt_secret("jwt-rfc7519-compliance-test-32chars");
 
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .issuer("https://auth.example.com".to_string())
         .audience("https://api.example.com".to_string());
 
@@ -65,6 +66,7 @@ async fn test_oauth2_scope_handling() {
     let _env = TestEnvironmentGuard::new().with_jwt_secret("oauth2-scope-handling-test-32chars");
 
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .issuer("https://auth.example.com".to_string())
         .audience("https://api.example.com".to_string());
 
@@ -183,6 +185,7 @@ async fn test_comprehensive_rfc_integration() {
 
     // Initialize AuthFramework with JWT support
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .issuer("https://auth.example.com".to_string())
         .audience("https://api.example.com".to_string());
     let mut auth_framework = AuthFramework::new(config);
@@ -331,6 +334,7 @@ async fn test_rfc_test_suite_functionality() {
 
     // Test that we can create basic auth components
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .issuer("https://test.example.com".to_string())
         .audience("https://test-api.example.com".to_string());
     let auth_framework = AuthFramework::new(config);

@@ -21,6 +21,7 @@ mod basic_framework_tests {
     #[tokio::test]
     async fn test_framework_creation_and_initialization() {
         let config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .issuer("test-issuer".to_string())
             .audience("test-audience".to_string());
@@ -38,7 +39,9 @@ mod basic_framework_tests {
 
     #[tokio::test]
     async fn test_minimal_config() {
-        let config = AuthConfig::new().secret("minimal_secret_key_32_bytes_long!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("minimal_secret_key_32_bytes_long!!".to_string());
 
         let mut framework = AuthFramework::new(config);
         framework.register_method("password", AuthMethodEnum::Password(PasswordMethod::new()));
@@ -54,7 +57,9 @@ mod authentication_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
 
         framework.register_method("password", AuthMethodEnum::Password(PasswordMethod::new()));
@@ -237,7 +242,9 @@ mod token_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.register_method("jwt", AuthMethodEnum::Jwt(JwtMethod::new()));
         framework.initialize().await.unwrap();
@@ -317,7 +324,9 @@ mod mfa_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
         framework
@@ -419,7 +428,9 @@ mod validation_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
         framework
@@ -588,7 +599,9 @@ mod session_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
         framework
@@ -632,7 +645,9 @@ mod monitoring_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
         framework
@@ -682,7 +697,9 @@ mod csrf_tests {
     use super::*;
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
         framework
@@ -739,6 +756,7 @@ async fn test_comprehensive_integration() {
 
     // Set up complete framework
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .secret("comprehensive_integration_test_secret".to_string())
         .issuer("test-issuer".to_string())
         .audience("test-audience".to_string())

@@ -23,6 +23,7 @@ async fn test_basic_auth_framework_integration() {
 
     // Create auth configuration
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .secret("test-secret-key-for-integration-testing-at-least-32-chars-long".to_string())
         .issuer("https://test.localhost".to_string())
         .audience("test-app".to_string())
@@ -158,6 +159,7 @@ async fn test_jwt_token_lifecycle() {
 
     // Create auth configuration
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .secret("lifecycle-secret-key-for-integration-testing-at-least-32-chars-long".to_string())
         .issuer("https://lifecycle.test".to_string())
         .audience("lifecycle-app".to_string())

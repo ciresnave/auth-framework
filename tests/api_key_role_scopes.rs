@@ -27,8 +27,18 @@ async fn framework() -> AuthFramework {
 }
 
 async fn authenticate_with_role(framework: &AuthFramework, role: &str) -> AuthToken {
+    // A key belongs to an account that has a record.
+    let name = format!("alice_{}", uuid::Uuid::new_v4().simple());
+    let id = framework
+        .register_user(
+            &name,
+            &format!("{name}@test.example.com"),
+            "SecurePass123!x",
+        )
+        .await
+        .expect("register");
     let key = framework
-        .create_api_key_with_role("alice", role, None)
+        .create_api_key_with_role(&id, role, None)
         .await
         .expect("create key");
     match framework
@@ -61,7 +71,16 @@ async fn a_user_key_does_not_get_the_admin_scope_or_role() {
 #[tokio::test]
 async fn a_plain_key_still_yields_api_user() {
     let framework = framework().await;
-    let key = framework.create_api_key("alice", None).await.unwrap();
+    let name = format!("alice_{}", uuid::Uuid::new_v4().simple());
+    let id = framework
+        .register_user(
+            &name,
+            &format!("{name}@test.example.com"),
+            "SecurePass123!x",
+        )
+        .await
+        .expect("register");
+    let key = framework.create_api_key(&id, None).await.unwrap();
     let AuthResult::Success(token) = framework
         .authenticate("api_key", Credential::api_key(&key))
         .await

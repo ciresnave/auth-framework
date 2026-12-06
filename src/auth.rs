@@ -578,7 +578,8 @@ impl AuthFramework {
             config.security.password_hash_algorithm.clone(),
         );
         let session_manager =
-            crate::auth_modular::session_manager::SessionManager::new(storage.clone());
+            crate::auth_modular::session_manager::SessionManager::new(storage.clone())
+                .with_federated_subjects(config.federated_subjects);
         let mfa_manager = crate::auth_modular::mfa::MfaManager::new(storage.clone());
         let authorization_manager =
             crate::auth_modular::authorization_manager::AuthorizationManager::new(
@@ -678,7 +679,8 @@ impl AuthFramework {
             config.security.password_hash_algorithm.clone(),
         );
         let session_manager =
-            crate::auth_modular::session_manager::SessionManager::new(storage.clone());
+            crate::auth_modular::session_manager::SessionManager::new(storage.clone())
+                .with_federated_subjects(config.federated_subjects);
         let mfa_manager = crate::auth_modular::mfa::MfaManager::new(storage.clone());
         let authorization_manager =
             crate::auth_modular::authorization_manager::AuthorizationManager::new(
@@ -724,7 +726,8 @@ impl AuthFramework {
             self.config.security.password_hash_algorithm.clone(),
         );
         self.session_manager =
-            crate::auth_modular::session_manager::SessionManager::new(storage.clone());
+            crate::auth_modular::session_manager::SessionManager::new(storage.clone())
+                .with_federated_subjects(self.config.federated_subjects);
         self.mfa_manager = crate::auth_modular::mfa::MfaManager::new(storage.clone());
         self.authorization_manager =
             crate::auth_modular::authorization_manager::AuthorizationManager::new(
@@ -1419,9 +1422,13 @@ impl AuthFramework {
     /// Validate a token.
     pub async fn validate_token(&self, token: &AuthToken) -> Result<bool> {
         self.require_initialized()?;
-        let account_live = ensure_account_active(self.storage.as_ref(), &token.user_id, false)
-            .await
-            .is_ok()
+        let account_live = ensure_account_active(
+            self.storage.as_ref(),
+            &token.user_id,
+            !self.config.federated_subjects,
+        )
+        .await
+        .is_ok()
             && ensure_issued_after_revocation(
                 self.storage.as_ref(),
                 &token.user_id,
@@ -3052,18 +3059,21 @@ mod tests {
 
     #[tokio::test]
     async fn test_token_validation() {
-        let config = AuthConfig::new().security(SecurityConfig {
-            min_password_length: 8,
-            require_password_complexity: false,
-            password_hash_algorithm: crate::config::PasswordHashAlgorithm::Bcrypt,
-            jwt_algorithm: crate::config::JwtAlgorithm::HS256,
-            secret_key: Some("test_secret_key_32_bytes_long!!!!".to_string().into()),
-            secure_cookies: false,
-            cookie_same_site: crate::config::CookieSameSite::Lax,
-            csrf_protection: false,
-            session_timeout: Duration::from_secs(3600),
-            previous_secret_key: None,
-        });
+        let config = AuthConfig::new()
+            .security(SecurityConfig {
+                min_password_length: 8,
+                require_password_complexity: false,
+                password_hash_algorithm: crate::config::PasswordHashAlgorithm::Bcrypt,
+                jwt_algorithm: crate::config::JwtAlgorithm::HS256,
+                secret_key: Some("test_secret_key_32_bytes_long!!!!".to_string().into()),
+                secure_cookies: false,
+                cookie_same_site: crate::config::CookieSameSite::Lax,
+                csrf_protection: false,
+                session_timeout: Duration::from_secs(3600),
+                previous_secret_key: None,
+            })
+            // "test-user" is a synthetic subject with no account record.
+            .federated_subjects(true);
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
 

@@ -9,7 +9,10 @@ use auth_framework::tokens::AuthToken;
 use std::time::Duration;
 
 async fn framework() -> AuthFramework {
-    let config = AuthConfig::new().secret("test-secret-key-with-sufficient-length-for-security");
+    let config = AuthConfig::new()
+        .secret("test-secret-key-with-sufficient-length-for-security")
+        // The test subjects are synthetic: they have no account record.
+        .federated_subjects(true);
     let mut fw = AuthFramework::new(config);
     fw.register_method("jwt", AuthMethodEnum::Jwt(JwtMethod::new()));
     fw.initialize().await.expect("initialize");
