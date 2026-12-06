@@ -449,9 +449,13 @@ pub async fn introspect_token(
             let mut revoked = !matches!(storage.get_kv(&revocation_key).await, Ok(None));
             // A token whose account is deactivated or gone cannot be used: not active.
             if !revoked
-                && crate::auth::ensure_account_active(storage.as_ref(), &claims.sub, false)
-                    .await
-                    .is_err()
+                && crate::auth::ensure_account_active(
+                    storage.as_ref(),
+                    &claims.sub,
+                    !state.auth_framework.config().federated_subjects,
+                )
+                .await
+                .is_err()
             {
                 revoked = true;
             }

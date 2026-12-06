@@ -33,6 +33,10 @@ pub struct AuthConfig {
     /// Whether multi-factor authentication is enabled
     pub enable_multi_factor: bool,
 
+    /// Whether subjects with no local account record are accepted on the credential paths
+    /// (federated identities). Default `false`: a subject with no record is refused.
+    pub federated_subjects: bool,
+
     /// JWT issuer for token validation
     pub issuer: String,
 
@@ -524,6 +528,7 @@ impl Default for AuthConfig {
             token_lifetime: Duration::from_secs(3600), // 1 hour
             refresh_token_lifetime: Duration::from_secs(86400 * 7), // 7 days
             enable_multi_factor: false,
+            federated_subjects: false,
             issuer: "auth-framework".to_string(),
             audience: "api".to_string(),
             secret: None,
@@ -997,6 +1002,14 @@ impl AuthConfig {
     /// ```
     pub fn enable_multi_factor(mut self, enabled: bool) -> Self {
         self.enable_multi_factor = enabled;
+        self
+    }
+
+    /// Accept subjects that have no local account record (federated identities) on the
+    /// credential paths: token validation, session validation and token introspection.
+    /// Off by default. API keys always need a record.
+    pub fn federated_subjects(mut self, allowed: bool) -> Self {
+        self.federated_subjects = allowed;
         self
     }
 

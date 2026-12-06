@@ -40,6 +40,8 @@ pub struct SessionManager {
     distributed_store: Arc<dyn DistributedSessionStore>,
     /// Per-process count of active sessions for the login path (ADR-011 section 4.4).
     count_cache: CountCache,
+    /// Whether a session of a subject with no local account record is valid (federated identities).
+    federated_subjects: bool,
 }
 
 /// How long the login-path session count may be reused before it is read again.
@@ -106,7 +108,15 @@ impl SessionManager {
             storage,
             distributed_store: Arc::new(LocalOnlySessionStore),
             count_cache: CountCache::default(),
+            federated_subjects: false,
         }
+    }
+
+    /// Accept sessions of subjects that have no local account record (federated identities).
+    /// Off by default: a session whose subject has no record is not valid.
+    pub fn with_federated_subjects(mut self, allowed: bool) -> Self {
+        self.federated_subjects = allowed;
+        self
     }
 
     /// Replace the distributed session store (multi-node deployments).
@@ -297,9 +307,13 @@ impl SessionManager {
     pub async fn validate_session(&self, session_id: &str) -> Result<Option<String>> {
         if let Some(session) = self.get_session(session_id).await?
             && !session.is_expired()
-            && crate::auth::ensure_account_active(&*self.storage, &session.user_id, false)
-                .await
-                .is_ok()
+            && crate::auth::ensure_account_active(
+                &*self.storage,
+                &session.user_id,
+                !self.federated_subjects,
+            )
+            .await
+            .is_ok()
             && crate::auth::ensure_issued_after_revocation(
                 &*self.storage,
                 &session.user_id,
@@ -687,6 +701,10 @@ mod tests {
     #[tokio::test]
     async fn test_validate_session_valid() {
         let mgr = make_manager();
+        mgr.storage
+            .store_kv("user:u7", br#"{"active":true}"#, None)
+            .await
+            .unwrap();
         let sid = mgr
             .create_session("u7", Duration::from_secs(600), None, None)
             .await
