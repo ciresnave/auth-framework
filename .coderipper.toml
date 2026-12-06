@@ -242,3 +242,8 @@ reason = "a value in a test (security_comprehensive.rs): 5 findings, gitleaks jw
 check = "SEC-002"
 file = "tests/server_tests.rs.disabled"
 reason = "a value in a test (server_tests.rs.disabled): 1 finding, gitleaks private-key, commit 71c55407, deleted from the tree (history only). Field or marker: a key or token literal. Owner: auth-framework lane. Remove when history is rewritten or the commit ages out."
+
+[[allow]]
+check = "SEC-002"
+file = "tests/gnap_rs_first.rs"
+reason = "the public example access reference printed in RFC 9635 section 9.1, used to test that the RFC header is written and read (gnap_rs_first.rs): 1 finding, gitleaks generic-api-key, commit bc718a35, still in the tree. Field or marker: access. Not a credential. Owner: auth-framework lane. Remove when history is rewritten or the commit ages out."
