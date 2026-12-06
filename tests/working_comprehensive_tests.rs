@@ -20,6 +20,7 @@ fn create_working_config() -> AuthConfig {
         token_lifetime: Duration::from_secs(3600),
         refresh_token_lifetime: Duration::from_secs(86400),
         enable_multi_factor: false,
+        federated_subjects: true,
         issuer: "test-issuer".to_string(),
         audience: "test-audience".to_string(),
         secret: Some("test-secret-key-with-sufficient-length-for-security".to_string()),

@@ -224,6 +224,7 @@ fn bench_framework_init(c: &mut Criterion) {
                 token_lifetime: std::time::Duration::from_secs(3600),
                 refresh_token_lifetime: std::time::Duration::from_secs(86400),
                 enable_multi_factor: false,
+                federated_subjects: true,
                 issuer: "https://auth.example.com".to_string(),
                 audience: "test-audience".to_string(),
                 secret: Some(

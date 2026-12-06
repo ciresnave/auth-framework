@@ -342,7 +342,8 @@ impl AuthFramework {
 
         let user_manager = crate::auth_modular::user_manager::UserManager::new(storage.clone());
         let session_manager =
-            crate::auth_modular::session_manager::SessionManager::new(storage.clone());
+            crate::auth_modular::session_manager::SessionManager::new(storage.clone())
+                .with_federated_subjects(config.federated_subjects);
         let mfa_manager = crate::auth_modular::mfa::MfaManager::new(storage.clone());
         let authorization_manager =
             crate::auth_modular::authorization_manager::AuthorizationManager::new(
@@ -425,7 +426,8 @@ impl AuthFramework {
 
         let user_manager = crate::auth_modular::user_manager::UserManager::new(storage.clone());
         let session_manager =
-            crate::auth_modular::session_manager::SessionManager::new(storage.clone());
+            crate::auth_modular::session_manager::SessionManager::new(storage.clone())
+                .with_federated_subjects(config.federated_subjects);
         let mfa_manager = crate::auth_modular::mfa::MfaManager::new(storage.clone());
         let authorization_manager =
             crate::auth_modular::authorization_manager::AuthorizationManager::new(
@@ -467,7 +469,8 @@ impl AuthFramework {
         self.storage = storage.clone();
         self.user_manager = crate::auth_modular::user_manager::UserManager::new(storage.clone());
         self.session_manager =
-            crate::auth_modular::session_manager::SessionManager::new(storage.clone());
+            crate::auth_modular::session_manager::SessionManager::new(storage.clone())
+                .with_federated_subjects(self.config.federated_subjects);
         self.mfa_manager = crate::auth_modular::mfa::MfaManager::new(storage.clone());
         self.authorization_manager =
             crate::auth_modular::authorization_manager::AuthorizationManager::new(
@@ -836,9 +839,12 @@ impl AuthFramework {
             Ok(claims) => {
                 // A token issued before the account's credentials were reset, or for a
                 // deactivated account, is refused.
-                if let Err(e) =
-                    crate::account_state::ensure_account_active(self.storage.as_ref(), &claims.sub)
-                        .await
+                if let Err(e) = crate::account_state::ensure_account_active(
+                    self.storage.as_ref(),
+                    &claims.sub,
+                    !self.config.federated_subjects,
+                )
+                .await
                 {
                     return Ok(AuthResult::Failure(e.to_string()));
                 }
@@ -1138,17 +1144,20 @@ impl AuthFramework {
     /// Validate a token.
     pub async fn validate_token(&self, token: &AuthToken) -> Result<bool> {
         self.require_initialized()?;
-        let account_live =
-            crate::account_state::ensure_account_active(self.storage.as_ref(), &token.user_id)
-                .await
-                .is_ok()
-                && crate::account_state::ensure_issued_after_revocation(
-                    self.storage.as_ref(),
-                    &token.user_id,
-                    token.issued_at.timestamp_millis(),
-                )
-                .await
-                .is_ok();
+        let account_live = crate::account_state::ensure_account_active(
+            self.storage.as_ref(),
+            &token.user_id,
+            !self.config.federated_subjects,
+        )
+        .await
+        .is_ok()
+            && crate::account_state::ensure_issued_after_revocation(
+                self.storage.as_ref(),
+                &token.user_id,
+                token.issued_at.timestamp_millis(),
+            )
+            .await
+            .is_ok();
         let valid = account_live
             && token.is_valid()
             && self.token_manager.validate_auth_token(token).is_ok()

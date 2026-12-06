@@ -37,6 +37,8 @@ pub struct SessionCoordinationStats {
 pub struct SessionManager {
     storage: Arc<dyn AuthStorage>,
     distributed_store: Arc<dyn DistributedSessionStore>,
+    /// Whether a session of a subject with no local account record is valid (federated identities).
+    federated_subjects: bool,
 }
 
 impl SessionManager {
@@ -51,7 +53,16 @@ impl SessionManager {
         Self {
             storage,
             distributed_store: Arc::new(LocalOnlySessionStore),
+            federated_subjects: true,
         }
+    }
+
+    /// Accept sessions of subjects that have no local account record (federated identities).
+    /// On by default on this release line; `false` makes a session whose subject has no record
+    /// invalid.
+    pub fn with_federated_subjects(mut self, allowed: bool) -> Self {
+        self.federated_subjects = allowed;
+        self
     }
 
     /// Replace the distributed session store (multi-node deployments).
@@ -242,9 +253,13 @@ impl SessionManager {
     pub async fn validate_session(&self, session_id: &str) -> Result<Option<String>> {
         if let Some(session) = self.get_session(session_id).await?
             && !session.is_expired()
-            && crate::account_state::ensure_account_active(&*self.storage, &session.user_id)
-                .await
-                .is_ok()
+            && crate::account_state::ensure_account_active(
+                &*self.storage,
+                &session.user_id,
+                !self.federated_subjects,
+            )
+            .await
+            .is_ok()
             && crate::account_state::ensure_issued_after_revocation(
                 &*self.storage,
                 &session.user_id,

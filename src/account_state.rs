@@ -64,10 +64,16 @@ pub(crate) async fn ensure_issued_after_revocation(
 }
 
 /// Refuse the credentials of an account whose record says it is deactivated, or whose record
-/// cannot be read. An account with no record is not refused here (its credentials are ended by
-/// the not-before instant when it is deleted).
-pub(crate) async fn ensure_account_active(storage: &dyn AuthStorage, user_id: &str) -> Result<()> {
+/// cannot be read. With `require_record` an account with no record is refused too; without it
+/// the subject is taken to be a federated identity that never had one (and an account deleted
+/// by this release has its credentials ended by the not-before instant).
+pub(crate) async fn ensure_account_active(
+    storage: &dyn AuthStorage,
+    user_id: &str,
+    require_record: bool,
+) -> Result<()> {
     match storage.get_kv(&format!("user:{user_id}")).await {
+        Ok(None) if require_record => Err(rejected("Unknown account")),
         Ok(None) => Ok(()),
         Ok(Some(bytes)) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(record) if record["active"].as_bool().unwrap_or(true) => Ok(()),
