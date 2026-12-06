@@ -1,0 +1,1 @@
+CI: repin the CodeRipper portfolio workflow to coderipper e2e7fb0a (coderipper 0.48.18; coderipper#392, reviewed waiver for the RFC 9635 example token at tests/gnap_rs_first.rs:18); no library change.
