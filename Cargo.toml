@@ -58,7 +58,7 @@
   readme        = "README.md"
   repository    = "https://github.com/ciresnave/auth-framework"
   rust-version  = "1.94"
-  version       = "0.5.0-rc94"
+  version       = "0.5.0-rc95"
 
 [[bin]]
   name              = "auth-framework"
@@ -125,7 +125,6 @@
 
   # Cryptography
   rand = { version = "0.10.0", features = ["std_rng"] }
-  rand_core = "0.6"
   ring = "0.17.14"
   # `rsa` is not a dependency of this crate in any feature combination: jsonwebtoken and
   # the RSA JWKS / JARM paths use `aws-lc-rs`, bergshamra is selected with its `aws-lc`
@@ -490,13 +489,13 @@ pasetors = "0.7.7"
 
   [dependencies.x25519-dalek]
     optional = true
-    version  = "2.0"
+    version  = "3.0"
     features = ["static_secrets"]
 
   [dependencies.ed25519-dalek]
     features = ["rand_core"]
     optional = true
-    version  = "2.2.0"
+    version  = "3.0.0"
 
   [dependencies.aws-lc-rs]
     features = ["aws-lc-sys"]

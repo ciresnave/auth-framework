@@ -130,12 +130,20 @@ pub struct Ed25519KeyPair {
     signing_key: ed25519_dalek::SigningKey,
 }
 
+/// 32 bytes from the operating system's CSPRNG, for a key whose crate takes bytes.
+/// Failure of the system CSPRNG is terminal: no key can be made without entropy.
+fn random_key_bytes() -> [u8; 32] {
+    let mut bytes = [0u8; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        .expect("system CSPRNG unavailable: cannot generate a key");
+    bytes
+}
+
 impl Ed25519KeyPair {
     /// Generate a new random Ed25519 key pair.
     pub fn generate() -> Self {
         use ed25519_dalek::SigningKey;
-        use rand_core::OsRng;
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = SigningKey::from_bytes(&random_key_bytes());
         Self { signing_key }
     }
 
@@ -197,8 +205,7 @@ pub struct X25519KeyPair {
 impl X25519KeyPair {
     /// Generate a new random X25519 key pair.
     pub fn generate() -> Self {
-        use rand_core::OsRng;
-        let secret = x25519_dalek::StaticSecret::random_from_rng(OsRng);
+        let secret = x25519_dalek::StaticSecret::from(random_key_bytes());
         let public = x25519_dalek::PublicKey::from(&secret);
         Self { secret, public }
     }
