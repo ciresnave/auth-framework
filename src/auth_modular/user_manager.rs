@@ -173,8 +173,9 @@ impl UserManager {
 
             if let Some(user_id) = key_info["user_id"].as_str() {
                 // The key stops working with its account: deactivated, or the account's
-                // credentials reset after the key was made.
-                crate::account_state::ensure_account_active(&*self.storage, user_id).await?;
+                // credentials reset after the key was made. A key is a local credential, so its
+                // account record must exist.
+                crate::account_state::ensure_account_active(&*self.storage, user_id, true).await?;
                 let created_ms = key_info["created_at"]
                     .as_str()
                     .and_then(|s| s.parse::<chrono::DateTime<chrono::Utc>>().ok())

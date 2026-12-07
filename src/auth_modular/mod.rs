@@ -204,7 +204,8 @@ impl AuthFramework {
 
         // Create specialized managers
         let mfa_manager = MfaManager::new(storage.clone());
-        let session_manager = SessionManager::new(storage.clone());
+        let session_manager =
+            SessionManager::new(storage.clone()).with_federated_subjects(config.federated_subjects);
         let user_manager = UserManager::new(storage.clone());
 
         Ok(Self {
@@ -231,7 +232,8 @@ impl AuthFramework {
 
         // Recreate managers that depend on storage
         self.mfa_manager = MfaManager::new(self.storage.clone());
-        self.session_manager = SessionManager::new(self.storage.clone());
+        self.session_manager = SessionManager::new(self.storage.clone())
+            .with_federated_subjects(self.config.federated_subjects);
         self.user_manager = UserManager::new(self.storage.clone());
     }
 
@@ -528,9 +530,12 @@ impl AuthFramework {
             Ok(claims) => {
                 // A token issued before the account's credentials were reset, or for a
                 // deactivated account, is refused.
-                if let Err(e) =
-                    crate::account_state::ensure_account_active(self.storage.as_ref(), &claims.sub)
-                        .await
+                if let Err(e) = crate::account_state::ensure_account_active(
+                    self.storage.as_ref(),
+                    &claims.sub,
+                    !self.config.federated_subjects,
+                )
+                .await
                 {
                     return Ok(AuthResult::Failure(e.to_string()));
                 }
