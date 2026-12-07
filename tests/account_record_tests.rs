@@ -40,7 +40,7 @@ async fn forget_account(f: &Arc<AuthFramework>, id: &str) {
 }
 
 #[tokio::test]
-async fn an_api_key_whose_account_record_is_gone_is_refused() {
+async fn an_api_key_whose_account_record_is_gone_is_refused_with_federated_subjects_off() {
     let f = framework(false).await;
     let (id, key) = account(&f).await;
     forget_account(&f, &id).await;
@@ -48,7 +48,7 @@ async fn an_api_key_whose_account_record_is_gone_is_refused() {
 }
 
 #[tokio::test]
-async fn an_api_key_stays_refused_with_federated_subjects_on() {
+async fn an_api_key_whose_account_record_is_gone_is_refused_with_federated_subjects_on() {
     let f = framework(true).await;
     let (id, key) = account(&f).await;
     forget_account(&f, &id).await;
@@ -56,7 +56,7 @@ async fn an_api_key_stays_refused_with_federated_subjects_on() {
 }
 
 #[tokio::test]
-async fn a_live_account_with_no_deletion_marker_keeps_working() {
+async fn a_live_account_with_no_deletion_marker_keeps_working_with_federated_subjects_off_and_on() {
     for federated in [false, true] {
         let f = framework(federated).await;
         let (id, key) = account(&f).await;
@@ -74,7 +74,7 @@ async fn a_live_account_with_no_deletion_marker_keeps_working() {
 }
 
 #[tokio::test]
-async fn a_session_of_a_subject_with_no_record_needs_the_federated_setting() {
+async fn a_session_of_a_record_less_subject_is_refused_off_and_accepted_on() {
     let f = framework(false).await;
     let subject = format!("fed_{}", uuid::Uuid::new_v4().simple());
     let strict = SessionManager::new(f.storage()).with_federated_subjects(false);
@@ -94,7 +94,7 @@ async fn a_session_of_a_subject_with_no_record_needs_the_federated_setting() {
 }
 
 #[tokio::test]
-async fn a_token_of_a_subject_with_no_record_needs_the_federated_setting() {
+async fn a_token_of_a_record_less_subject_is_refused_off_and_accepted_on() {
     for (federated, accepted) in [(false, false), (true, true)] {
         let f = framework(federated).await;
         let subject = format!("fed_{}", uuid::Uuid::new_v4().simple());
@@ -107,5 +107,39 @@ async fn a_token_of_a_subject_with_no_record_needs_the_federated_setting() {
             accepted,
             "federated_subjects = {federated}"
         );
+    }
+}
+
+/// `authenticate("jwt")` and `authenticate("oauth2")` follow the same rule as every other path: the
+/// setting decides whether a subject with no account record is accepted, not the method.
+#[tokio::test]
+async fn authenticate_by_jwt_and_oauth2_follows_the_federated_setting() {
+    use auth_framework::authentication::credentials::Credential;
+    for method in ["jwt", "oauth2"] {
+        for (federated, record, accepted) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+        ] {
+            let f = framework(federated).await;
+            let subject = if record {
+                account(&f).await.0
+            } else {
+                format!("fed_{}", uuid::Uuid::new_v4().simple())
+            };
+            let token = f
+                .create_auth_token(&subject, vec!["read".to_string()], "password", None)
+                .await
+                .unwrap();
+            let result = f
+                .authenticate(method, Credential::jwt(token.access_token.clone()))
+                .await
+                .unwrap();
+            assert_eq!(
+                matches!(result, auth_framework::AuthResult::Success(_)),
+                accepted,
+                "{method}: federated_subjects = {federated}, record = {record}"
+            );
+        }
     }
 }

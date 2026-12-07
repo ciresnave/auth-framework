@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking: a credential is accepted only for a subject that has an account record.** An API key always needs its account's record. New `AuthConfig::federated_subjects` (and `SessionManager::with_federated_subjects`) decides whether token and session validation accept a subject with no local record (a federated identity); it is **on by default on this line**, so existing deployments keep working, and `false` refuses such a subject. `AuthConfig` has a new public field, so a struct literal must set it. Tests: `tests/account_record_tests.rs`.
+- **Breaking: API keys always need an account record; tokens and sessions accept a record-less subject unless `federated_subjects` is set to false.** New `AuthConfig::federated_subjects` (and `SessionManager::with_federated_subjects`) decides whether token and session validation accept a subject with no local record (a federated identity); it is **on by default on this line**, so existing deployments keep working, and `false` refuses such a subject. `AuthConfig` has a new public field, so a struct literal must set it. Tests: `tests/account_record_tests.rs`.
 
 ## [0.5.0-rc95] - 2026-12-06
 
