@@ -89,7 +89,8 @@ mod token_validation_story_tests {
     async fn framework() -> Arc<AuthFramework> {
         let config = AuthConfig::new()
             .secret("test_token_story_secret_key_that_is_long_enough_for_jwt".to_string())
-            .token_lifetime(Duration::from_secs(3600));
+            .token_lifetime(Duration::from_secs(3600))
+            .federated_subjects(true);
         let mut f = AuthFramework::new(config);
         f.initialize().await.unwrap();
         Arc::new(f)

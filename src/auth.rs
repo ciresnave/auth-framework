@@ -265,8 +265,8 @@ impl std::fmt::Debug for RefreshRedemption {
 /// guards sessions refuses tokens issued to an OAuth client.
 ///
 /// `require_account`: the bearer paths pass `true` (the subject must be a live local
-/// account); the credential-authentication paths pass `false` because federated identities
-/// (OIDC/OAuth2 subjects) legitimately have no local record, though a local record that
+/// account); the credential-authentication paths pass `!federated_subjects`, since federated identities
+/// (OIDC/OAuth2 subjects) have no local record only where the deployment says so, and a record that
 /// is deactivated is still refused.
 pub(crate) async fn validate_access_jwt_with(
     token_manager: &TokenManager,
@@ -1116,7 +1116,7 @@ impl AuthFramework {
             &self.token_manager,
             self.storage.as_ref(),
             token,
-            false,
+            !self.config.federated_subjects,
             false,
         )
         .await

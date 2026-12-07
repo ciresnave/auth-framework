@@ -545,7 +545,7 @@ impl AuthFramework {
             &self.token_manager,
             self.storage.as_ref(),
             token,
-            false,
+            !self.config.federated_subjects,
             false,
         )
         .await
@@ -1155,7 +1155,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_authenticate_oauth2_openid_connect_routes_to_jwt_validation() {
-        let framework = initialized_framework(test_config()).await;
+        // "oidc-user" is a federated subject: it has no local account record.
+        let framework = initialized_framework(test_config().federated_subjects(true)).await;
         let jwt = framework
             .token_manager()
             .create_jwt_token("oidc-user", vec!["openid".to_string()], None)
