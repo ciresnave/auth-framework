@@ -545,7 +545,7 @@ impl AuthFramework {
             &self.token_manager,
             self.storage.as_ref(),
             token,
-            false,
+            !self.config.federated_subjects,
             false,
         )
         .await
