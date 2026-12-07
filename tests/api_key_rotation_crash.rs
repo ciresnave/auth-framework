@@ -169,6 +169,25 @@ fn manager(storage: &Arc<Crashy>) -> Arc<UserManager> {
     Arc::new(UserManager::new(s, PasswordHashAlgorithm::Argon2))
 }
 
+/// Every key belongs to an account that has a record: these are the accounts the tests use.
+async fn seeded(storage: &Arc<Crashy>) -> Arc<UserManager> {
+    for id in ["alice", "bob", "pending_user"] {
+        storage
+            .store_kv(&format!("user:{id}"), br#"{"active":true}"#, None)
+            .await
+            .unwrap();
+    }
+    manager(storage)
+}
+
+/// An account record for a generated user (written before any crash budget is armed).
+async fn seed_account(storage: &Arc<Crashy>, id: &str) {
+    storage
+        .store_kv(&format!("user:{id}"), br#"{"active":true}"#, None)
+        .await
+        .unwrap();
+}
+
 /// How many key rows of `user` can authenticate: stored, not marked pending.
 async fn live_keys(storage: &Arc<Crashy>, user: &str) -> usize {
     let mut live = 0;
@@ -197,7 +216,8 @@ async fn crash_contract(inner: Arc<dyn AuthStorage>) {
     // Positive control: with no crash, a rotation is six writes and ends with exactly one live key.
     {
         let user = format!("ctl_{}", uuid::Uuid::new_v4().simple());
-        let um = manager(&storage);
+        let um = seeded(&storage).await;
+        seed_account(&storage, &user).await;
         let old = um.create_api_key(&user, None).await.unwrap();
         let new = um.rotate_api_key(&old).await.unwrap();
         assert!(um.validate_api_key(&old).await.is_err());
@@ -207,7 +227,8 @@ async fn crash_contract(inner: Arc<dyn AuthStorage>) {
 
     for writes in 1..=6 {
         let user = format!("crash_{writes}_{}", uuid::Uuid::new_v4().simple());
-        let um = manager(&storage);
+        let um = seeded(&storage).await;
+        seed_account(&storage, &user).await;
         let old = um.create_api_key(&user, None).await.unwrap();
         assert_eq!(live_keys(&storage, &user).await, 1);
 
@@ -243,7 +264,7 @@ async fn crash_contract(inner: Arc<dyn AuthStorage>) {
         );
 
         // A new manager, as after a restart.
-        let um = manager(&storage);
+        let um = seeded(&storage).await;
         match writes {
             // The old key was not retired: it is still the one live key, and a retry succeeds.
             1..=3 => {
@@ -288,7 +309,8 @@ async fn swap_crash_contract(inner: Arc<dyn AuthStorage>) {
 
     for crash in ["before the swap", "after the swap"] {
         let user = format!("swap_{}_{}", crash.len(), uuid::Uuid::new_v4().simple());
-        let um = manager(&storage);
+        let um = seeded(&storage).await;
+        seed_account(&storage, &user).await;
         let old = um.create_api_key(&user, None).await.unwrap();
         assert_eq!(live_keys(&storage, &user).await, 1);
 
@@ -308,7 +330,7 @@ async fn swap_crash_contract(inner: Arc<dyn AuthStorage>) {
             1,
             "crash {crash}: not exactly one live key"
         );
-        let um = manager(&storage);
+        let um = seeded(&storage).await;
         if crash == "before the swap" {
             assert!(result.is_err());
             assert!(um.validate_api_key(&old).await.is_ok());
@@ -382,7 +404,7 @@ async fn postgres_rotation_survives_a_crash_at_every_step() {
 #[tokio::test]
 async fn a_pending_row_authenticates_nobody() {
     let storage = Crashy::new(Arc::new(MemoryStorage::new()));
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let key = um.create_api_key("pending_user", None).await.unwrap();
     assert!(
         um.validate_api_key(&key).await.is_ok(),

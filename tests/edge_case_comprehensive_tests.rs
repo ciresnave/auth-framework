@@ -22,6 +22,7 @@ mod authentication_edge_cases {
 
     async fn setup_complete_framework() -> AuthFramework {
         let config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .issuer("test-issuer".to_string())
             .audience("test-audience".to_string())
@@ -175,7 +176,9 @@ mod authentication_edge_cases {
 
     #[tokio::test]
     async fn test_authentication_during_framework_shutdown() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.register_method("password", AuthMethodEnum::Password(PasswordMethod::new()));
         framework.initialize().await.unwrap();
@@ -280,7 +283,9 @@ mod resource_management_tests {
     }
 
     async fn setup_complete_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.register_method("jwt", AuthMethodEnum::Jwt(JwtMethod::new()));
         framework.initialize().await.unwrap();
@@ -291,6 +296,7 @@ mod resource_management_tests {
     async fn test_storage_backend_failure_handling() {
         // Test behavior when storage backend fails
         let config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .storage(StorageConfig::Memory);
 
@@ -350,7 +356,9 @@ mod concurrency_tests {
     }
 
     async fn setup_framework() -> AuthFramework {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.register_method("jwt", AuthMethodEnum::Jwt(JwtMethod::new()));
         framework.initialize().await.unwrap();
@@ -482,6 +490,7 @@ mod error_handling_tests {
     #[tokio::test]
     async fn test_graceful_degradation_under_stress() {
         let config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .rate_limiting(RateLimitConfig {
                 enabled: true,
@@ -529,7 +538,9 @@ mod error_handling_tests {
         ];
 
         for (secret, description) in invalid_configs {
-            let config = AuthConfig::new().secret(secret.to_string());
+            let config = AuthConfig::new()
+                .federated_subjects(true)
+                .secret(secret.to_string());
 
             // Should not panic when creating framework with invalid config
             let framework = AuthFramework::new(config);
@@ -545,7 +556,9 @@ mod error_handling_tests {
 
     #[tokio::test]
     async fn test_partial_system_failure_recovery() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
 
         framework.register_method("password", AuthMethodEnum::Password(PasswordMethod::new()));
@@ -588,7 +601,9 @@ mod security_edge_cases {
 
     #[tokio::test]
     async fn test_timing_attack_resistance() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.register_method("password", AuthMethodEnum::Password(PasswordMethod::new()));
         framework.initialize().await.unwrap();
@@ -631,7 +646,9 @@ mod security_edge_cases {
 
     #[tokio::test]
     async fn test_jwt_signature_tampering_detection() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.register_method("jwt", AuthMethodEnum::Jwt(JwtMethod::new()));
         framework.initialize().await.unwrap();
@@ -713,7 +730,9 @@ mod security_edge_cases {
 
     #[tokio::test]
     async fn test_session_fixation_prevention() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
 
@@ -736,7 +755,9 @@ mod security_edge_cases {
 
     #[tokio::test]
     async fn test_csrf_token_uniqueness() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
 
@@ -771,7 +792,9 @@ mod security_edge_cases {
 
     #[tokio::test]
     async fn test_input_validation_against_injection_attacks() {
-        let config = AuthConfig::new().secret("test_secret_key_32_bytes_long!!!!".to_string());
+        let config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("test_secret_key_32_bytes_long!!!!".to_string());
         let mut framework = AuthFramework::new(config);
         framework.initialize().await.unwrap();
 
@@ -819,6 +842,7 @@ mod configuration_edge_cases {
     fn test_config_with_extreme_values() {
         // Test with very large but valid values (should be accepted)
         let config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .token_lifetime(Duration::from_secs(86400)) // 1 day
             .refresh_token_lifetime(Duration::from_secs(172800)) // 2 days (must be > token lifetime)
@@ -838,6 +862,7 @@ mod configuration_edge_cases {
 
         // Test with invalid zero values (should be rejected)
         let zero_config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .token_lifetime(Duration::from_secs(0)) // Zero lifetime - invalid
             .rate_limiting(RateLimitConfig {
@@ -857,6 +882,7 @@ mod configuration_edge_cases {
 
         // Test with valid minimal values (should be accepted)
         let minimal_config = AuthConfig::new()
+            .federated_subjects(true)
             .secret("test_secret_key_32_bytes_long!!!!".to_string())
             .token_lifetime(Duration::from_secs(1)) // Minimal but valid lifetime
             .refresh_token_lifetime(Duration::from_secs(2)) // Must be > token lifetime
@@ -891,6 +917,7 @@ mod configuration_edge_cases {
 
         for special_char in special_chars {
             let config = AuthConfig::new()
+                .federated_subjects(true)
                 .secret(format!("{}test_secret_key_32_bytes_long!!!!", special_char))
                 .issuer(special_char.to_string())
                 .audience(special_char.to_string());
@@ -908,8 +935,9 @@ mod configuration_edge_cases {
     #[tokio::test]
     async fn test_reconfiguration_during_runtime() {
         // Test changing configuration after initialization
-        let initial_config =
-            AuthConfig::new().secret("initial_secret_key_32_bytes_long!!".to_string());
+        let initial_config = AuthConfig::new()
+            .federated_subjects(true)
+            .secret("initial_secret_key_32_bytes_long!!".to_string());
 
         let mut framework = AuthFramework::new(initial_config);
         framework.initialize().await.unwrap();
@@ -936,6 +964,7 @@ async fn test_comprehensive_edge_case_integration() {
 
     // Set up framework with comprehensive configuration
     let config = AuthConfig::new()
+        .federated_subjects(true)
         .secret("comprehensive-edge-case-test-secret-32".to_string())
         .issuer("test-issuer-with-special-chars!@#".to_string())
         .audience("test-audience".to_string())

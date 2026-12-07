@@ -32,6 +32,11 @@ mod introspection_binding_tests {
         f.initialize().await.unwrap();
         let fw = Arc::new(f);
         let state = ApiState::new(fw.clone()).await.unwrap();
+        // The token's subject has an account record.
+        fw.storage()
+            .store_kv("user:alice", br#"{"active":true}"#, None)
+            .await
+            .unwrap();
         for (id, secret) in [("ib-a", "secret-a"), ("ib-b", "secret-b")] {
             fw.storage()
                 .store_kv(

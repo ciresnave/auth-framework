@@ -123,6 +123,17 @@ fn manager(storage: &Arc<Faulty>) -> Arc<UserManager> {
     Arc::new(UserManager::new(s, PasswordHashAlgorithm::Argon2))
 }
 
+/// Every key belongs to an account that has a record: these are the accounts the tests use.
+async fn seeded(storage: &Arc<Faulty>) -> Arc<UserManager> {
+    for id in ["alice", "bob", "pending_user"] {
+        storage
+            .store_kv(&format!("user:{id}"), br#"{"active":true}"#, None)
+            .await
+            .unwrap();
+    }
+    manager(storage)
+}
+
 /// The digest-named key rows currently stored.
 async fn key_rows(storage: &Arc<Faulty>) -> Vec<String> {
     storage.list_kv_keys("api_key_h:").await.unwrap()
@@ -138,7 +149,7 @@ fn expires_at(row: &[u8]) -> Option<chrono::DateTime<chrono::Utc>> {
 #[tokio::test]
 async fn rotation_returns_a_new_key_and_retires_the_old_one() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
 
     let new = um.rotate_api_key(&old).await.unwrap();
@@ -160,7 +171,7 @@ async fn rotation_returns_a_new_key_and_retires_the_old_one() {
 #[tokio::test]
 async fn the_new_key_keeps_the_role() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um
         .create_api_key_with_role("alice", "admin", None)
         .await
@@ -173,7 +184,7 @@ async fn the_new_key_keeps_the_role() {
 #[tokio::test]
 async fn the_new_key_gets_a_fresh_expiry_of_the_same_length() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um
         .create_api_key("alice", Some(Duration::from_secs(3600)))
         .await
@@ -211,7 +222,7 @@ async fn the_new_key_gets_a_fresh_expiry_of_the_same_length() {
 #[tokio::test]
 async fn a_key_that_never_expired_still_never_expires() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
     um.rotate_api_key(&old).await.unwrap();
     let row = storage
@@ -225,7 +236,7 @@ async fn a_key_that_never_expired_still_never_expires() {
 #[tokio::test]
 async fn the_expiry_can_be_chosen_at_rotation() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
     um.rotate_api_key_with_expiry(&old, Some(Duration::from_secs(600)))
         .await
@@ -262,7 +273,7 @@ async fn the_expiry_can_be_chosen_at_rotation() {
 #[tokio::test]
 async fn a_revoked_key_cannot_be_rotated_and_nothing_is_created() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
     um.revoke_api_key(&old).await.unwrap();
     assert!(um.rotate_api_key(&old).await.is_err());
@@ -275,7 +286,7 @@ async fn a_revoked_key_cannot_be_rotated_and_nothing_is_created() {
 #[tokio::test]
 async fn an_expired_key_cannot_be_rotated_and_nothing_is_created() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     // A row whose expiry has passed but which the store still holds (no TTL), as with a backend
     // that does not evict on its own.
     let row = serde_json::json!({
@@ -303,7 +314,7 @@ async fn an_expired_key_cannot_be_rotated_and_nothing_is_created() {
 #[tokio::test]
 async fn an_unknown_key_cannot_be_rotated() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     assert!(um.rotate_api_key("ak_never_issued").await.is_err());
     assert!(key_rows(&storage).await.is_empty());
 }
@@ -311,7 +322,7 @@ async fn an_unknown_key_cannot_be_rotated() {
 #[tokio::test]
 async fn a_failed_retirement_leaves_the_old_key_as_the_only_valid_one() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
 
     // Only the old key's rows refuse to be deleted (under both of its names); the new key's can go.
@@ -335,7 +346,7 @@ async fn a_failed_retirement_leaves_the_old_key_as_the_only_valid_one() {
 #[tokio::test]
 async fn a_backend_without_an_atomic_claim_refuses_to_rotate() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
     storage.no_if_absent.store(true, Ordering::SeqCst);
     assert!(um.rotate_api_key(&old).await.is_err());
@@ -353,7 +364,7 @@ async fn a_backend_without_an_atomic_claim_refuses_to_rotate() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_rotations_held_at_the_store_step_still_have_one_winner() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let old = um.create_api_key("alice", None).await.unwrap();
     *storage.store_gate.lock().unwrap() = Some(Arc::new(Barrier::new(2)));
 
@@ -387,7 +398,7 @@ async fn two_rotations_held_at_the_store_step_still_have_one_winner() {
 async fn concurrent_rotations_of_one_key_have_exactly_one_winner() {
     for round in 0..8 {
         let storage = Faulty::new();
-        let um = manager(&storage);
+        let um = seeded(&storage).await;
         let old = um.create_api_key("alice", None).await.unwrap();
 
         let mut tasks = Vec::new();
@@ -422,7 +433,7 @@ async fn concurrent_rotations_of_one_key_have_exactly_one_winner() {
 #[tokio::test]
 async fn a_key_can_be_rotated_repeatedly() {
     let storage = Faulty::new();
-    let um = manager(&storage);
+    let um = seeded(&storage).await;
     let first = um.create_api_key("alice", None).await.unwrap();
     let second = um.rotate_api_key(&first).await.unwrap();
     let third = um.rotate_api_key(&second).await.unwrap();

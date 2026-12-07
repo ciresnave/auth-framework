@@ -129,6 +129,11 @@ fn metadata(user_id: &str) -> Vec<u8> {
 }
 
 async fn seed_legacy(storage: &Arc<Gated>, key: &str) {
+    // The key's account has a record.
+    storage
+        .store_kv("user:racer", br#"{"active":true}"#, None)
+        .await
+        .unwrap();
     storage
         .store_kv(&format!("api_key:{key}"), &metadata("racer"), None)
         .await
