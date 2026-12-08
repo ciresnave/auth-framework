@@ -623,15 +623,21 @@ async fn execute_assign_user_role(
     if let Some(rs) = ctx.role_system {
         let subject = Subject::new(user_id);
         if let Some(exp) = expiration {
-            let duration = (*exp - chrono::Utc::now()).to_std().ok();
-            rs.elevate_role(&subject, role_id, duration)
-                .await
-                .map_err(|e| {
-                    MigrationError::ExecutionError(format!(
-                        "role-system elevate_role '{}' for user '{}' failed: {}",
-                        role_id, user_id, e
-                    ))
-                })?;
+            // Grant for the time remaining until the expiry.
+            match (*exp - chrono::Utc::now()).to_std() {
+                Ok(remaining) if !remaining.is_zero() => {
+                    rs.elevate_role(&subject, role_id, Some(remaining))
+                        .await
+                        .map_err(|e| {
+                            MigrationError::ExecutionError(format!(
+                                "role-system elevate_role '{}' for user '{}' failed: {}",
+                                role_id, user_id, e
+                            ))
+                        })?;
+                    tracing::info!(user_id, role_id, "Role assigned in role-system");
+                }
+                _ => tracing::warn!(user_id, role_id, "Assignment skipped: no time remaining"),
+            }
         } else {
             rs.assign_role(&subject, role_id).await.map_err(|e| {
                 MigrationError::ExecutionError(format!(
@@ -639,8 +645,8 @@ async fn execute_assign_user_role(
                     role_id, user_id, e
                 ))
             })?;
+            tracing::info!(user_id, role_id, "Role assigned in role-system");
         }
-        tracing::info!(user_id, role_id, "Role assigned in role-system");
     }
 
     // Always write an audit manifest record regardless of feature flag.
@@ -1387,6 +1393,61 @@ mod tests {
             roles.iter().any(|r| r == "test_role"),
             "Expected user1 to have test_role"
         );
+    }
+
+    /// Migrate one assignment with the given expiry and report whether the
+    /// subject can then use the role.
+    #[cfg(feature = "enhanced-rbac")]
+    async fn migrated_user_can_read(expiration: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+        use role_system::{Resource, Subject};
+        let mut plan = create_test_plan();
+        plan.phases[0].operations = vec![
+            MigrationOperation::CreatePermission {
+                permission_id: "read_users".to_string(),
+                action: "read".to_string(),
+                resource: "users".to_string(),
+                conditions: Default::default(),
+            },
+            MigrationOperation::CreateRole {
+                role_id: "test_role".to_string(),
+                name: "Test Role".to_string(),
+                description: None,
+                permissions: vec!["read_users".to_string()],
+                parent_role: None,
+            },
+            MigrationOperation::AssignUserRole {
+                user_id: "user1".to_string(),
+                role_id: "test_role".to_string(),
+                expiration,
+            },
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        let config = MigrationConfig {
+            dry_run: false,
+            verbose: false,
+            working_directory: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let rs = make_role_system();
+        let result = execute_migration_plan_with_role_system(&plan, &config, &rs)
+            .await
+            .unwrap();
+        assert_eq!(result.status, MigrationStatus::Completed);
+        rs.check_permission(
+            &Subject::new("user1"),
+            "read",
+            &Resource::new("u1", "users"),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[cfg(feature = "enhanced-rbac")]
+    #[tokio::test]
+    async fn test_assignment_expiry_is_applied() {
+        let hour = chrono::Duration::hours(1);
+        assert!(migrated_user_can_read(Some(chrono::Utc::now() + hour)).await);
+        assert!(!migrated_user_can_read(Some(chrono::Utc::now() - hour)).await);
     }
 
     #[cfg(feature = "enhanced-rbac")]

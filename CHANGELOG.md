@@ -5,6 +5,12 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc98] - 2026-12-08
+
+### Changed
+
+- **Breaking: role migration validates `expires_at`.** In a legacy configuration, `expires_at` may be absent or null; any other value must be an RFC 3339 string, or the analysis returns an error. A migrated time-limited assignment is granted for the time remaining on it. Check legacy files before migrating, and review the results of earlier migrations.
+
 ## [0.5.0-rc97] - 2026-12-08
 
 Advisory: GHSA-742x-c9cx-9g4v.
