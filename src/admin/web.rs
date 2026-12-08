@@ -221,7 +221,7 @@ fn clear_admin_session_cookie(secure: bool) -> String {
 
 #[cfg(feature = "web-gui")]
 fn is_admin_login_locked(state: &AppState, username: &str) -> bool {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let Ok(mut attempts) = state.admin_login_attempts.lock() else {
         return false;
     };
@@ -230,7 +230,8 @@ fn is_admin_login_locked(state: &AppState, username: &str) -> bool {
         record
             .locked_until
             .is_some_and(|locked_until| locked_until > now)
-            || record.last_failed_at > now - chrono::Duration::minutes(ADMIN_LOGIN_WINDOW_MINUTES)
+            || record.last_failed_at
+                > now - jiff::SignedDuration::from_secs(ADMIN_LOGIN_WINDOW_MINUTES * 60)
     });
 
     attempts
@@ -241,7 +242,7 @@ fn is_admin_login_locked(state: &AppState, username: &str) -> bool {
 
 #[cfg(feature = "web-gui")]
 fn record_failed_admin_login(state: &AppState, username: &str) {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let Ok(mut attempts) = state.admin_login_attempts.lock() else {
         return;
     };
@@ -255,7 +256,9 @@ fn record_failed_admin_login(state: &AppState, username: &str) {
         }
     });
 
-    if record.last_failed_at <= now - chrono::Duration::minutes(ADMIN_LOGIN_WINDOW_MINUTES) {
+    if record.last_failed_at
+        <= now - jiff::SignedDuration::from_secs(ADMIN_LOGIN_WINDOW_MINUTES * 60)
+    {
         record.failed_attempts = 0;
         record.first_failed_at = now;
         record.locked_until = None;
@@ -264,7 +267,8 @@ fn record_failed_admin_login(state: &AppState, username: &str) {
     record.failed_attempts += 1;
     record.last_failed_at = now;
     if record.failed_attempts >= ADMIN_MAX_FAILED_ATTEMPTS {
-        record.locked_until = Some(now + chrono::Duration::minutes(ADMIN_LOCKOUT_MINUTES));
+        record.locked_until =
+            Some(now + jiff::SignedDuration::from_secs(ADMIN_LOCKOUT_MINUTES * 60));
     }
 }
 
@@ -304,7 +308,7 @@ async fn require_admin_session(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let session_csrf = extract_session_token(request.headers())
         .and_then(|token| {
             state
@@ -315,8 +319,8 @@ async fn require_admin_session(
                     sessions.retain(|_, session| session.expires_at > now);
                     sessions.get_mut(&token).and_then(|session| {
                         // Enforce absolute maximum lifetime regardless of activity
-                        let age = now - session.created_at;
-                        if age.num_seconds() > ADMIN_SESSION_MAX_LIFETIME_SECONDS {
+                        let age = now.duration_since(session.created_at);
+                        if age.as_secs() > ADMIN_SESSION_MAX_LIFETIME_SECONDS {
                             tracing::info!(
                                 "Admin session for '{}' exceeded absolute max lifetime ({} hours); forcing re-login",
                                 session.username,
@@ -326,7 +330,7 @@ async fn require_admin_session(
                         }
                         session.last_activity = now;
                         session.expires_at =
-                            now + chrono::Duration::seconds(ADMIN_SESSION_TTL_SECONDS);
+                            now + jiff::SignedDuration::from_secs(ADMIN_SESSION_TTL_SECONDS);
                         Some(session.csrf_token.clone())
                     })
                 })
@@ -846,7 +850,7 @@ async fn apply_runtime_config_update(
 
     let updated = af.update_runtime_config(current).await?;
     let mut status = state.server_status.write().await;
-    status.last_config_update = Some(chrono::Utc::now());
+    status.last_config_update = Some(jiff::Timestamp::now());
     Ok(updated)
 }
 
@@ -995,7 +999,8 @@ async fn load_log_entries(state: &AppState, limit: usize) -> Vec<LogEntry> {
 #[cfg(feature = "web-gui")]
 async fn load_server_status_view(state: &AppState) -> ServerStatus {
     let server_status = state.server_status.read().await.clone();
-    let uptime = crate::admin::format_uptime_since(server_status.started_at, chrono::Utc::now());
+    let uptime =
+        crate::admin::format_uptime_since(server_status.started_at, jiff::Timestamp::now());
     let active_sessions = load_active_session_count(state).await;
     let health = match state.get_health_status().await {
         HealthStatus::Healthy => "healthy".to_string(),
@@ -1014,7 +1019,7 @@ async fn load_server_status_view(state: &AppState) -> ServerStatus {
         active_sessions,
         last_config_update: server_status
             .last_config_update
-            .map(|value| value.to_rfc3339()),
+            .map(|value| value.to_string()),
     }
 }
 
@@ -1453,13 +1458,13 @@ async fn login_post_handler(
         if let Ok(mut sessions) = state.admin_sessions.lock() {
             sessions.retain(|_, s| s.username != form.username);
 
-            let now = chrono::Utc::now();
+            let now = jiff::Timestamp::now();
             sessions.insert(
                 token.clone(),
                 crate::admin::AdminSessionRecord {
                     username: form.username.clone(),
                     created_at: now,
-                    expires_at: now + chrono::Duration::seconds(ADMIN_SESSION_TTL_SECONDS),
+                    expires_at: now + jiff::SignedDuration::from_secs(ADMIN_SESSION_TTL_SECONDS),
                     last_activity: now,
                     csrf_token,
                 },
@@ -1499,7 +1504,8 @@ async fn logout_handler(State(state): State<AppState>, request: Request) -> impl
 async fn api_status_handler(State(state): State<AppState>) -> impl IntoResponse {
     let server_status = state.server_status.read().await;
     let health = state.get_health_status().await;
-    let uptime = crate::admin::format_uptime_since(server_status.started_at, chrono::Utc::now());
+    let uptime =
+        crate::admin::format_uptime_since(server_status.started_at, jiff::Timestamp::now());
     let active_sessions = load_active_session_count(&state).await;
 
     let status = serde_json::json!({
@@ -1644,13 +1650,13 @@ mod tests {
 
     fn insert_admin_session(state: &AppState) -> String {
         let token = "test-admin-session".to_string();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         state.admin_sessions.lock().unwrap().insert(
             token.clone(),
             crate::admin::AdminSessionRecord {
                 username: "admin".to_string(),
                 created_at: now,
-                expires_at: now + chrono::Duration::minutes(30),
+                expires_at: now + jiff::SignedDuration::from_secs(30 * 60),
                 last_activity: now,
                 csrf_token: "test-csrf-token".to_string(),
             },
@@ -2005,15 +2011,15 @@ mod tests {
         let state = create_test_state(false).await;
         // Insert a session that was created well beyond the absolute max lifetime
         let token = "old-session".to_string();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         state.admin_sessions.lock().unwrap().insert(
             token.clone(),
             crate::admin::AdminSessionRecord {
                 username: "admin".to_string(),
                 // Created 9 hours ago — exceeds the 8-hour absolute max
-                created_at: now - chrono::Duration::hours(9),
-                expires_at: now + chrono::Duration::minutes(30),
-                last_activity: now - chrono::Duration::seconds(5),
+                created_at: now - jiff::SignedDuration::from_secs(9 * 3600),
+                expires_at: now + jiff::SignedDuration::from_secs(30 * 60),
+                last_activity: now - jiff::SignedDuration::from_secs(5),
                 csrf_token: "csrf".to_string(),
             },
         );
@@ -2044,15 +2050,15 @@ mod tests {
     async fn test_admin_session_within_lifetime_allowed() {
         let state = create_test_state(false).await;
         let token = "fresh-session".to_string();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         state.admin_sessions.lock().unwrap().insert(
             token.clone(),
             crate::admin::AdminSessionRecord {
                 username: "admin".to_string(),
                 // Created 1 hour ago — well within the 8-hour limit
-                created_at: now - chrono::Duration::hours(1),
-                expires_at: now + chrono::Duration::minutes(30),
-                last_activity: now - chrono::Duration::seconds(5),
+                created_at: now - jiff::SignedDuration::from_secs(3600),
+                expires_at: now + jiff::SignedDuration::from_secs(30 * 60),
+                last_activity: now - jiff::SignedDuration::from_secs(5),
                 csrf_token: "csrf".to_string(),
             },
         );

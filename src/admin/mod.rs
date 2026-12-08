@@ -79,7 +79,6 @@
 //! - Log aggregation systems
 
 use crate::{config::AuthFrameworkSettings, errors::Result};
-use chrono;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -92,18 +91,18 @@ use tokio::sync::RwLock;
 /// ```rust,ignore
 /// let session = AdminSessionRecord {
 ///     username: "admin".into(),
-///     created_at: chrono::Utc::now(),
-///     expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
-///     last_activity: chrono::Utc::now(),
+///     created_at: jiff::Timestamp::now(),
+///     expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_secs(3600),
+///     last_activity: jiff::Timestamp::now(),
 ///     csrf_token: "random-token".into(),
 /// };
 /// ```
 #[derive(Clone)]
 pub struct AdminSessionRecord {
     pub username: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
-    pub last_activity: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
+    pub expires_at: jiff::Timestamp,
+    pub last_activity: jiff::Timestamp,
     /// Per-session CSRF token (Synchronizer Token Pattern).
     pub csrf_token: String,
 }
@@ -130,9 +129,9 @@ impl std::fmt::Debug for AdminSessionRecord {
 #[derive(Debug, Clone)]
 pub struct AdminLoginAttemptRecord {
     pub failed_attempts: u32,
-    pub first_failed_at: chrono::DateTime<chrono::Utc>,
-    pub last_failed_at: chrono::DateTime<chrono::Utc>,
-    pub locked_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub first_failed_at: jiff::Timestamp,
+    pub last_failed_at: jiff::Timestamp,
+    pub locked_until: Option<jiff::Timestamp>,
 }
 
 /// Shared application state.
@@ -187,22 +186,19 @@ pub enum ServerRunState {
 pub struct ServerStatus {
     pub web_server_state: ServerRunState,
     pub web_server_port: Option<u16>,
-    pub last_config_update: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_config_update: Option<jiff::Timestamp>,
     pub active_sessions: u32,
     pub health_status: HealthStatus,
-    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub started_at: jiff::Timestamp,
 }
 
-pub(crate) fn format_uptime_since(
-    started_at: chrono::DateTime<chrono::Utc>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> String {
-    let elapsed = now.signed_duration_since(started_at);
-    if elapsed < chrono::Duration::zero() {
+pub(crate) fn format_uptime_since(started_at: jiff::Timestamp, now: jiff::Timestamp) -> String {
+    let elapsed = now.duration_since(started_at);
+    if elapsed < jiff::SignedDuration::ZERO {
         return "0m".to_string();
     }
 
-    let seconds = elapsed.num_seconds() as u64;
+    let seconds = elapsed.as_secs() as u64;
     let days = seconds / 86_400;
     let hours = (seconds % 86_400) / 3_600;
     let minutes = (seconds % 3_600) / 60;
@@ -245,7 +241,7 @@ pub struct UserStatistics {
 /// Security event for TUI display
 #[derive(Debug, Clone)]
 pub struct SecurityEvent {
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
     pub event_type: String,
     pub description: String,
     pub ip_address: Option<String>,
@@ -302,7 +298,7 @@ impl AppState {
             last_config_update: None,
             active_sessions: 0,
             health_status: HealthStatus::Healthy,
-            started_at: chrono::Utc::now(),
+            started_at: jiff::Timestamp::now(),
         };
 
         Ok(Self {
@@ -356,7 +352,7 @@ impl AppState {
             *config = new_settings;
         }
         let mut status = self.server_status.write().await;
-        status.last_config_update = Some(chrono::Utc::now());
+        status.last_config_update = Some(jiff::Timestamp::now());
         Ok(())
     }
 
@@ -375,7 +371,7 @@ impl AppState {
     /// ```
     pub async fn get_server_info(&self) -> Result<ServerInfo> {
         let status = self.server_status.read().await;
-        let uptime = format_uptime_since(status.started_at, chrono::Utc::now());
+        let uptime = format_uptime_since(status.started_at, jiff::Timestamp::now());
         Ok(ServerInfo {
             version: env!("CARGO_PKG_VERSION").to_string(),
             uptime,
@@ -459,9 +455,9 @@ impl AppState {
                         .nth(1)
                         .and_then(|s| s.split_whitespace().next())
                         .map(|s| s.to_string());
-                    let timestamp = chrono::DateTime::parse_from_rfc3339(ts)
-                        .map(|dt| dt.with_timezone(&chrono::Utc))
-                        .unwrap_or_else(|_| chrono::Utc::now());
+                    let timestamp = ts
+                        .parse::<jiff::Timestamp>()
+                        .unwrap_or_else(|_| jiff::Timestamp::now());
                     SecurityEvent {
                         timestamp,
                         event_type: event_type.to_string(),
@@ -1225,7 +1221,7 @@ mod tests {
             last_config_update: None,
             active_sessions: 0,
             health_status: HealthStatus::Healthy,
-            started_at: chrono::Utc::now(),
+            started_at: jiff::Timestamp::now(),
         };
         assert_eq!(status.web_server_state, ServerRunState::Stopped);
         assert_eq!(status.active_sessions, 0);
@@ -1273,7 +1269,7 @@ mod tests {
     #[test]
     fn test_security_event_creation() {
         let event = SecurityEvent {
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             event_type: "LoginFailure".to_string(),
             description: "Failed login attempt".to_string(),
             ip_address: Some("192.168.1.1".to_string()),
@@ -1286,12 +1282,8 @@ mod tests {
 
     #[test]
     fn test_format_uptime_since() {
-        let started_at = chrono::DateTime::parse_from_rfc3339("2026-03-21T10:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        let now = chrono::DateTime::parse_from_rfc3339("2026-03-21T12:45:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let started_at = "2026-03-21T10:00:00Z".parse::<jiff::Timestamp>().unwrap();
+        let now = "2026-03-21T12:45:00Z".parse::<jiff::Timestamp>().unwrap();
 
         assert_eq!(format_uptime_since(started_at, now), "2h 45m");
     }
