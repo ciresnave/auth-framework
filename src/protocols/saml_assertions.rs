@@ -4,7 +4,7 @@
 //! This module provides SAML 2.0 assertion generation and validation for WS-Security scenarios.
 
 use crate::errors::{AuthError, Result};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 /// Escape user-provided values for safe inclusion in XML text and attributes.
@@ -33,7 +33,7 @@ pub struct SamlAssertion {
     pub issuer: String,
 
     /// Issue instant
-    pub issue_instant: DateTime<Utc>,
+    pub issue_instant: Timestamp,
 
     /// Version (always "2.0" for SAML 2.0)
     pub version: String,
@@ -94,10 +94,10 @@ pub struct SamlSubjectConfirmation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamlSubjectConfirmationData {
     /// Not before timestamp
-    pub not_before: Option<DateTime<Utc>>,
+    pub not_before: Option<Timestamp>,
 
     /// Not on or after timestamp
-    pub not_on_or_after: Option<DateTime<Utc>>,
+    pub not_on_or_after: Option<Timestamp>,
 
     /// Recipient URL
     pub recipient: Option<String>,
@@ -113,10 +113,10 @@ pub struct SamlSubjectConfirmationData {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamlConditions {
     /// Not before timestamp
-    pub not_before: Option<DateTime<Utc>>,
+    pub not_before: Option<Timestamp>,
 
     /// Not on or after timestamp
-    pub not_on_or_after: Option<DateTime<Utc>>,
+    pub not_on_or_after: Option<Timestamp>,
 
     /// Audience restrictions
     pub audience_restrictions: Vec<SamlAudienceRestriction>,
@@ -185,13 +185,13 @@ pub struct SamlAttributeValue {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamlAuthnStatement {
     /// Authentication instant
-    pub authn_instant: DateTime<Utc>,
+    pub authn_instant: Timestamp,
 
     /// Session index
     pub session_index: Option<String>,
 
     /// Session not on or after
-    pub session_not_on_or_after: Option<DateTime<Utc>>,
+    pub session_not_on_or_after: Option<Timestamp>,
 
     /// Authentication context
     pub authn_context: SamlAuthnContext,
@@ -300,7 +300,7 @@ pub struct SamlAssertionBuilder {
 /// SAML Assertion Validator
 pub struct SamlAssertionValidator {
     /// Allowed clock skew
-    clock_skew: Duration,
+    clock_skew: SignedDuration,
 
     /// Trusted issuers
     trusted_issuers: Vec<String>,
@@ -315,7 +315,7 @@ impl SamlAssertionBuilder {
         let assertion = SamlAssertion {
             id: format!("_{}", uuid::Uuid::new_v4()),
             issuer: issuer.to_string(),
-            issue_instant: Utc::now(),
+            issue_instant: Timestamp::now(),
             version: "2.0".to_string(),
             subject: None,
             conditions: None,
@@ -389,8 +389,8 @@ impl SamlAssertionBuilder {
     /// Set validity period
     pub fn with_validity_period(
         mut self,
-        not_before: DateTime<Utc>,
-        not_on_or_after: DateTime<Utc>,
+        not_before: Timestamp,
+        not_on_or_after: Timestamp,
     ) -> Self {
         if let Some(ref mut conditions) = self.assertion.conditions {
             // Update existing conditions
@@ -456,14 +456,14 @@ impl SamlAssertionValidator {
     /// Create a new SAML assertion validator
     pub fn new() -> Self {
         Self {
-            clock_skew: Duration::minutes(5),
+            clock_skew: SignedDuration::from_mins(5),
             trusted_issuers: Vec::new(),
             expected_audiences: Vec::new(),
         }
     }
 
     /// Set clock skew tolerance
-    pub fn with_clock_skew(mut self, skew: Duration) -> Self {
+    pub fn with_clock_skew(mut self, skew: SignedDuration) -> Self {
         self.clock_skew = skew;
         self
     }
@@ -503,10 +503,10 @@ impl SamlAssertionValidator {
 
     /// Validate timing constraints
     fn validate_timing(&self, assertion: &SamlAssertion) -> Result<()> {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         // Check issue instant (shouldn't be too far in the future)
-        if assertion.issue_instant > now + self.clock_skew {
+        if assertion.issue_instant.duration_since(now) > self.clock_skew {
             return Err(AuthError::auth_method(
                 "saml",
                 "Assertion issued in the future",
@@ -516,13 +516,13 @@ impl SamlAssertionValidator {
         // Check conditions timing
         if let Some(ref conditions) = assertion.conditions {
             if let Some(not_before) = conditions.not_before
-                && now < not_before - self.clock_skew
+                && not_before.duration_since(now) > self.clock_skew
             {
                 return Err(AuthError::auth_method("saml", "Assertion not yet valid"));
             }
 
             if let Some(not_on_or_after) = conditions.not_on_or_after
-                && now >= not_on_or_after + self.clock_skew
+                && now.duration_since(not_on_or_after) >= self.clock_skew
             {
                 return Err(AuthError::auth_method("saml", "Assertion has expired"));
             }
@@ -581,11 +581,11 @@ impl SamlAssertionValidator {
 
             // 2. Check SubjectConfirmationData constraints (if present).
             if let Some(ref data) = confirmation.subject_confirmation_data {
-                let now = Utc::now();
+                let now = Timestamp::now();
 
                 // NotOnOrAfter must not have passed.
                 if let Some(not_on_or_after) = data.not_on_or_after
-                    && now >= not_on_or_after + self.clock_skew
+                    && now.duration_since(not_on_or_after) >= self.clock_skew
                 {
                     return Err(AuthError::auth_method(
                         "saml",
@@ -595,7 +595,7 @@ impl SamlAssertionValidator {
 
                 // NotBefore must have passed.
                 if let Some(not_before) = data.not_before
-                    && now < not_before - self.clock_skew
+                    && not_before.duration_since(now) > self.clock_skew
                 {
                     return Err(AuthError::auth_method(
                         "saml",
@@ -628,7 +628,7 @@ impl SamlAssertion {
         xml.push_str(&format!(
             r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{}" IssueInstant="{}" Version="{}">"#,
             xml_escape(&self.id),
-            self.issue_instant.format("%Y-%m-%dT%H:%M:%S%.3fZ"),
+            self.issue_instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"),
             xml_escape(&self.version)
         ));
 
@@ -751,14 +751,14 @@ impl SamlSubjectConfirmationData {
         if let Some(not_before) = self.not_before {
             xml.push_str(&format!(
                 " NotBefore=\"{}\"",
-                not_before.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                not_before.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             ));
         }
 
         if let Some(not_on_or_after) = self.not_on_or_after {
             xml.push_str(&format!(
                 " NotOnOrAfter=\"{}\"",
-                not_on_or_after.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                not_on_or_after.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             ));
         }
 
@@ -790,14 +790,14 @@ impl SamlConditions {
         if let Some(not_before) = self.not_before {
             xml.push_str(&format!(
                 " NotBefore=\"{}\"",
-                not_before.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                not_before.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             ));
         }
 
         if let Some(not_on_or_after) = self.not_on_or_after {
             xml.push_str(&format!(
                 " NotOnOrAfter=\"{}\"",
-                not_on_or_after.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                not_on_or_after.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             ));
         }
 
@@ -950,7 +950,7 @@ impl SamlAuthnStatement {
 
         xml.push_str(&format!(
             "<saml:AuthnStatement AuthnInstant=\"{}\"",
-            self.authn_instant.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            self.authn_instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         ));
 
         if let Some(ref session_index) = self.session_index {
@@ -960,7 +960,7 @@ impl SamlAuthnStatement {
         if let Some(session_not_on_or_after) = self.session_not_on_or_after {
             xml.push_str(&format!(
                 " SessionNotOnOrAfter=\"{}\"",
-                session_not_on_or_after.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                session_not_on_or_after.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             ));
         }
 
@@ -1165,8 +1165,8 @@ mod tests {
         let assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_audience("https://sp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .build();
 
@@ -1179,8 +1179,8 @@ mod tests {
 
         let assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::hours(2),
-                Utc::now() - Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_hours(2),
+                Timestamp::now() - SignedDuration::from_hours(1),
             )
             .build();
 
@@ -1194,8 +1194,8 @@ mod tests {
 
         let assertion = SamlAssertionBuilder::new("https://evil-idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .build();
 
@@ -1212,8 +1212,8 @@ mod tests {
 
         let assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .with_audience("https://sp-b.example.com") // wrong audience
             .build();
@@ -1237,12 +1237,12 @@ mod tests {
 
     #[test]
     fn test_not_yet_valid_assertion_rejected() {
-        let validator = SamlAssertionValidator::new().with_clock_skew(Duration::seconds(0)); // strict, no skew
+        let validator = SamlAssertionValidator::new().with_clock_skew(SignedDuration::from_secs(0)); // strict, no skew
 
         let assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() + Duration::hours(1), // far in the future
-                Utc::now() + Duration::hours(2),
+                Timestamp::now() + SignedDuration::from_hours(1), // far in the future
+                Timestamp::now() + SignedDuration::from_hours(2),
             )
             .build();
 
@@ -1272,8 +1272,8 @@ mod tests {
 
         let assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .with_audience("https://sp-a.example.com")
             .with_audience("https://sp-b.example.com") // second audience matches
@@ -1289,8 +1289,8 @@ mod tests {
 
         let assertion = SamlAssertionBuilder::new("https://random-idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .build();
 
@@ -1306,8 +1306,8 @@ mod tests {
 
         let mut assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .with_audience("https://sp.example.com")
             .build();
@@ -1323,7 +1323,7 @@ mod tests {
                 method: "urn:oasis:names:tc:SAML:2.0:cm:bearer".to_string(),
                 subject_confirmation_data: Some(SamlSubjectConfirmationData {
                     not_before: None,
-                    not_on_or_after: Some(Utc::now() + Duration::hours(1)),
+                    not_on_or_after: Some(Timestamp::now() + SignedDuration::from_hours(1)),
                     recipient: Some("https://sp.example.com".into()),
                     in_response_to: Some("req-123".into()),
                     address: None,
@@ -1346,8 +1346,8 @@ mod tests {
 
         let mut assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .build();
 
@@ -1369,12 +1369,12 @@ mod tests {
 
     #[test]
     fn test_expired_subject_confirmation_rejected() {
-        let validator = SamlAssertionValidator::new().with_clock_skew(Duration::seconds(0));
+        let validator = SamlAssertionValidator::new().with_clock_skew(SignedDuration::from_secs(0));
 
         let mut assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::hours(2),
-                Utc::now() + Duration::hours(1), // assertion itself is still valid
+                Timestamp::now() - SignedDuration::from_hours(2),
+                Timestamp::now() + SignedDuration::from_hours(1), // assertion itself is still valid
             )
             .build();
 
@@ -1384,7 +1384,7 @@ mod tests {
                 method: "urn:oasis:names:tc:SAML:2.0:cm:bearer".to_string(),
                 subject_confirmation_data: Some(SamlSubjectConfirmationData {
                     not_before: None,
-                    not_on_or_after: Some(Utc::now() - Duration::hours(1)), // expired
+                    not_on_or_after: Some(Timestamp::now() - SignedDuration::from_hours(1)), // expired
                     recipient: None,
                     in_response_to: None,
                     address: None,
@@ -1407,8 +1407,8 @@ mod tests {
 
         let mut assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::hours(1),
+                Timestamp::now() - SignedDuration::from_mins(1),
+                Timestamp::now() + SignedDuration::from_hours(1),
             )
             .with_audience("https://sp.example.com")
             .build();
@@ -1419,7 +1419,7 @@ mod tests {
                 method: "urn:oasis:names:tc:SAML:2.0:cm:bearer".to_string(),
                 subject_confirmation_data: Some(SamlSubjectConfirmationData {
                     not_before: None,
-                    not_on_or_after: Some(Utc::now() + Duration::hours(1)),
+                    not_on_or_after: Some(Timestamp::now() + SignedDuration::from_hours(1)),
                     recipient: Some("https://wrong-sp.example.com".into()), // wrong
                     in_response_to: None,
                     address: None,
@@ -1436,12 +1436,12 @@ mod tests {
     fn test_clock_skew_tolerance() {
         // With default 5-minute skew, an assertion that expired 3 minutes ago
         // should still be accepted
-        let validator = SamlAssertionValidator::new().with_clock_skew(Duration::minutes(5));
+        let validator = SamlAssertionValidator::new().with_clock_skew(SignedDuration::from_mins(5));
 
         let assertion = SamlAssertionBuilder::new("https://idp.example.com")
             .with_validity_period(
-                Utc::now() - Duration::hours(1),
-                Utc::now() - Duration::minutes(3), // expired 3 min ago, within 5-min skew
+                Timestamp::now() - SignedDuration::from_hours(1),
+                Timestamp::now() - SignedDuration::from_mins(3), // expired 3 min ago, within 5-min skew
             )
             .build();
 

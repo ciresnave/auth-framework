@@ -7,7 +7,7 @@
 use crate::errors::{AuthError, Result};
 use crate::protocols::saml_assertions::SamlAssertion;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -64,7 +64,7 @@ pub struct UsernameToken {
     pub nonce: Option<String>,
 
     /// Created timestamp
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<jiff::Timestamp>,
 
     /// WSU ID for referencing in signatures
     pub wsu_id: Option<String>,
@@ -103,10 +103,10 @@ pub enum PasswordType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Timestamp {
     /// When the message was created
-    pub created: DateTime<Utc>,
+    pub created: jiff::Timestamp,
 
     /// When the message expires
-    pub expires: DateTime<Utc>,
+    pub expires: jiff::Timestamp,
 
     /// WSU ID for referencing in signatures
     pub wsu_id: Option<String>,
@@ -193,7 +193,7 @@ pub struct WsSecurityConfig {
     pub include_timestamp: bool,
 
     /// Timestamp TTL
-    pub timestamp_ttl: Duration,
+    pub timestamp_ttl: SignedDuration,
 
     /// Whether to sign the message
     pub sign_message: bool,
@@ -281,7 +281,7 @@ impl WsSecurityClient {
         let mut header = WsSecurityHeader::default();
 
         let (nonce, created) = if password_type == PasswordType::PasswordDigest {
-            (Some(self.generate_nonce()), Some(Utc::now()))
+            (Some(self.generate_nonce()), Some(jiff::Timestamp::now()))
         } else {
             (None, None)
         };
@@ -419,14 +419,14 @@ impl WsSecurityClient {
         &self,
         password: &str,
         nonce: &str,
-        created: &DateTime<Utc>,
+        created: &jiff::Timestamp,
     ) -> Result<String> {
         use sha1::{Digest, Sha1};
 
         let nonce_bytes = STANDARD
             .decode(nonce)
             .map_err(|_| AuthError::auth_method("ws_security", "Invalid nonce encoding"))?;
-        let created_str = created.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+        let created_str = created.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
 
         let mut hasher = Sha1::new();
         hasher.update(&nonce_bytes);
@@ -439,7 +439,7 @@ impl WsSecurityClient {
 
     /// Create timestamp element
     fn create_timestamp(&self) -> Timestamp {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         let expires = now + self.config.timestamp_ttl;
 
         Timestamp {
@@ -488,12 +488,12 @@ impl WsSecurityClient {
 
         xml.push_str(&format!(
             "<wsu:Created>{}</wsu:Created>",
-            timestamp.created.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            timestamp.created.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         ));
 
         xml.push_str(&format!(
             "<wsu:Expires>{}</wsu:Expires>",
-            timestamp.expires.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            timestamp.expires.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         ));
 
         xml.push_str("</wsu:Timestamp>");
@@ -545,7 +545,7 @@ impl WsSecurityClient {
         if let Some(ref created) = token.created {
             xml.push_str(&format!(
                 "<wsu:Created>{}</wsu:Created>",
-                created.format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                created.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
             ));
         }
 
@@ -684,7 +684,7 @@ impl Default for WsSecurityConfig {
     fn default() -> Self {
         Self {
             include_timestamp: true,
-            timestamp_ttl: Duration::minutes(5),
+            timestamp_ttl: SignedDuration::from_mins(5),
             sign_message: false,
             elements_to_sign: vec!["Body".to_string(), "Timestamp".to_string()],
             signing_certificate: None,
@@ -733,7 +733,7 @@ impl WsSecurityConfigBuilder {
     }
 
     /// Set the timestamp TTL (time-to-live).
-    pub fn timestamp_ttl(mut self, ttl: Duration) -> Self {
+    pub fn timestamp_ttl(mut self, ttl: SignedDuration) -> Self {
         self.config.timestamp_ttl = ttl;
         self
     }
@@ -795,9 +795,7 @@ mod tests {
     #[test]
     fn password_digest_known_answer() {
         let client = WsSecurityClient::new(WsSecurityConfig::default());
-        let created = DateTime::parse_from_rfc3339("2023-01-01T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let created = "2023-01-01T12:00:00Z".parse::<jiff::Timestamp>().unwrap();
         let digest = client
             .compute_password_digest("secret", "MTIzNDU2Nzg5MDEyMzQ1Ng==", &created)
             .unwrap();
@@ -825,9 +823,7 @@ mod tests {
         let client = WsSecurityClient::new(config);
 
         let nonce = "MTIzNDU2Nzg5MDEyMzQ1Ng=="; // base64 of "1234567890123456"
-        let created = DateTime::parse_from_rfc3339("2023-01-01T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let created = "2023-01-01T12:00:00Z".parse::<jiff::Timestamp>().unwrap();
         let password = "secret";
 
         let digest = client

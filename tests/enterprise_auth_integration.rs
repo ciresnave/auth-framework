@@ -14,7 +14,7 @@ mod tests {
             TokenLifetime,
         },
     };
-    use chrono::{Duration, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use std::collections::HashMap;
 
     #[test]
@@ -23,7 +23,7 @@ mod tests {
         let issuer = "https://idp.enterprise.com";
         let subject = "enterprise_user@company.com";
         let audience = "https://app.enterprise.com";
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let subject_obj = SamlSubject {
             name_id: Some(SamlNameId {
@@ -38,7 +38,7 @@ mod tests {
         let assertion = SamlAssertionBuilder::new(issuer)
             .with_subject(subject_obj)
             .with_audience(audience)
-            .with_validity_period(now, now + Duration::hours(1))
+            .with_validity_period(now, now + SignedDuration::from_hours(1))
             .with_attribute("role", "manager")
             .with_attribute("department", "finance")
             .with_attribute("clearance_level", "confidential")
@@ -109,7 +109,7 @@ mod tests {
             applies_to: Some(audience.to_string()),
             lifetime: Some(TokenLifetime {
                 created: now,
-                expires: now + Duration::hours(2),
+                expires: now + SignedDuration::from_hours(2),
             }),
             key_type: Some("http://docs.oasis-open.org/ws-sx/ws-trust/200512/Bearer".to_string()),
             key_size: None,

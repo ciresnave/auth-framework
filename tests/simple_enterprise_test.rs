@@ -11,7 +11,7 @@ use auth_framework::protocols::{
         AuthenticationContext, RequestSecurityToken, SecurityTokenService, StsConfig, TokenLifetime,
     },
 };
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 
 #[test]
@@ -19,7 +19,7 @@ fn test_saml_assertion_creation() {
     let issuer = "https://test.idp.com";
     let subject = "test_user@example.com";
     let audience = "https://test.app.com";
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let subject_obj = SamlSubject {
         name_id: Some(SamlNameId {
@@ -34,7 +34,7 @@ fn test_saml_assertion_creation() {
     let assertion = SamlAssertionBuilder::new(issuer)
         .with_subject(subject_obj)
         .with_audience(audience)
-        .with_validity_period(now, now + Duration::hours(1))
+        .with_validity_period(now, now + SignedDuration::from_hours(1))
         .with_attribute("role", "admin")
         .with_attribute("department", "engineering")
         .build();
@@ -66,7 +66,10 @@ fn test_saml_assertion_validation() {
     let assertion = SamlAssertionBuilder::new("https://trusted.idp.com")
         .with_subject(subject_obj)
         .with_audience("https://valid.app.com")
-        .with_validity_period(Utc::now(), Utc::now() + Duration::hours(1))
+        .with_validity_period(
+            Timestamp::now(),
+            Timestamp::now() + SignedDuration::from_hours(1),
+        )
         .build();
 
     let validator = SamlAssertionValidator::new();
@@ -218,8 +221,8 @@ fn test_ws_trust_soap_request_generation() {
         token_type: "urn:oasis:names:tc:SAML:2.0:assertion".to_string(),
         applies_to: Some("https://service.example.com".to_string()),
         lifetime: Some(TokenLifetime {
-            created: Utc::now(),
-            expires: Utc::now() + Duration::hours(1),
+            created: Timestamp::now(),
+            expires: Timestamp::now() + SignedDuration::from_hours(1),
         }),
         key_type: Some("http://docs.oasis-open.org/ws-sx/ws-trust/200512/Bearer".to_string()),
         key_size: None,
@@ -259,7 +262,10 @@ fn test_complete_enterprise_workflow() {
     let assertion = SamlAssertionBuilder::new("https://corp.idp.com")
         .with_subject(employee_subject)
         .with_audience("https://enterprise.app.com")
-        .with_validity_period(Utc::now(), Utc::now() + Duration::hours(2))
+        .with_validity_period(
+            Timestamp::now(),
+            Timestamp::now() + SignedDuration::from_hours(2),
+        )
         .with_attribute("employee_id", "12345")
         .with_attribute("department", "finance")
         .with_attribute("clearance", "confidential")

@@ -10,7 +10,7 @@ use crate::protocols::saml_assertions::SamlAssertionBuilder;
 use crate::protocols::ws_security::{PasswordType, WsSecurityClient, WsSecurityConfig};
 use crate::storage::AuthStorage;
 use base64::Engine as _;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode as jwt_encode};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -61,10 +61,10 @@ pub struct StsConfig {
     pub issuer: String,
 
     /// Default token lifetime
-    pub default_token_lifetime: Duration,
+    pub default_token_lifetime: SignedDuration,
 
     /// Maximum token lifetime
-    pub max_token_lifetime: Duration,
+    pub max_token_lifetime: SignedDuration,
 
     /// Supported token types
     pub supported_token_types: Vec<String>,
@@ -103,7 +103,7 @@ pub struct TrustRelationship {
     pub allowed_token_types: Vec<String>,
 
     /// Maximum token lifetime for this RP
-    pub max_token_lifetime: Option<Duration>,
+    pub max_token_lifetime: Option<SignedDuration>,
 }
 
 /// Issued token information
@@ -119,10 +119,10 @@ pub struct IssuedToken {
     pub token_content: String,
 
     /// Issue time
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
 
     /// Expiration time
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 
     /// Subject identifier
     pub subject: String,
@@ -228,10 +228,10 @@ impl std::fmt::Debug for RequestSecurityToken {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenLifetime {
     /// Created time
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 
     /// Expires time
-    pub expires: DateTime<Utc>,
+    pub expires: Timestamp,
 }
 
 /// Authentication context for token requests
@@ -400,8 +400,7 @@ impl SecurityTokenService {
     }
 
     async fn persist(storage: &dyn AuthStorage, token: &IssuedToken) -> Result<()> {
-        let ttl = (token.expires_at - Utc::now())
-            .to_std()
+        let ttl = std::time::Duration::try_from(token.expires_at.duration_since(Timestamp::now()))
             .map_err(|_| AuthError::auth_method("wstrust", "Token lifetime has already ended"))?;
         let bytes = serde_json::to_vec(token).map_err(|e| {
             AuthError::auth_method("wstrust", format!("Token cannot be stored: {e}"))
@@ -486,7 +485,7 @@ impl SecurityTokenService {
             .ok_or_else(|| AuthError::auth_method("wstrust", "Authentication context required"))?;
 
         // Determine token lifetime
-        let now = Utc::now();
+        let now = Timestamp::now();
         let lifetime = if let Some(ref requested_lifetime) = request.lifetime {
             // Validate requested lifetime
             let max_expires = now + self.config.max_token_lifetime;
@@ -606,8 +605,8 @@ impl SecurityTokenService {
             iss: &self.config.issuer,
             sub: &auth_context.username,
             aud: request.applies_to.as_deref().unwrap_or(""),
-            iat: lifetime.created.timestamp(),
-            exp: lifetime.expires.timestamp(),
+            iat: lifetime.created.as_second(),
+            exp: lifetime.expires.as_second(),
             auth_method: &auth_context.auth_method,
             claims: &auth_context.claims,
         };
@@ -650,7 +649,7 @@ impl SecurityTokenService {
             .ok_or_else(|| AuthError::auth_method("wstrust", "Token not found"))?;
 
         // Check if token is still valid
-        let now = Utc::now();
+        let now = Timestamp::now();
         if now >= issued_token.expires_at {
             return Err(AuthError::auth_method("wstrust", "Token has expired"));
         }
@@ -702,8 +701,8 @@ impl SecurityTokenService {
             request_type: request.request_type,
             token_type: "Cancelled".to_string(),
             lifetime: TokenLifetime {
-                created: Utc::now(),
-                expires: Utc::now(),
+                created: Timestamp::now(),
+                expires: Timestamp::now(),
             },
             applies_to: None,
             requested_security_token: "Token cancelled".to_string(),
@@ -729,7 +728,7 @@ impl SecurityTokenService {
             .get(&token_id)
             .ok_or_else(|| AuthError::auth_method("wstrust", "Token not found"))?;
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let is_valid = now < issued_token.expires_at;
 
         let status = if is_valid { "Valid" } else { "Invalid" };
@@ -787,8 +786,8 @@ impl SecurityTokenService {
             request.token_type,
             request.applies_to.as_ref().map(|a| format!("<wsp:AppliesTo><wsp:EndpointReference><wsp:Address>{}</wsp:Address></wsp:EndpointReference></wsp:AppliesTo>", a)).unwrap_or_default(),
             request.lifetime.as_ref().map(|l| format!("<wst:Lifetime><wsu:Created>{}</wsu:Created><wsu:Expires>{}</wsu:Expires></wst:Lifetime>",
-                l.created.format("%Y-%m-%dT%H:%M:%S%.3fZ"),
-                l.expires.format("%Y-%m-%dT%H:%M:%S%.3fZ"))).unwrap_or_default(),
+                l.created.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"),
+                l.expires.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"))).unwrap_or_default(),
             request.key_type.as_ref().map(|k| format!("<wst:KeyType>{}</wst:KeyType>", k)).unwrap_or_default()
         );
 
@@ -812,8 +811,8 @@ impl Default for StsConfig {
 
         Self {
             issuer: "https://sts.example.com".to_string(),
-            default_token_lifetime: Duration::hours(1),
-            max_token_lifetime: Duration::hours(8),
+            default_token_lifetime: SignedDuration::from_hours(1),
+            max_token_lifetime: SignedDuration::from_hours(8),
             supported_token_types: vec![
                 "urn:oasis:names:tc:SAML:2.0:assertion".to_string(),
                 "urn:ietf:params:oauth:token-type:jwt".to_string(),
@@ -1011,19 +1010,19 @@ mod tests {
     #[test]
     fn test_lifetime_clamped_to_max() {
         let config = StsConfig {
-            max_token_lifetime: Duration::hours(2),
+            max_token_lifetime: SignedDuration::from_hours(2),
             ..Default::default()
         };
         let mut sts = SecurityTokenService::new(config);
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let request = RequestSecurityToken {
             request_type: "http://docs.oasis-open.org/ws-sx/ws-trust/200512/Issue".to_string(),
             token_type: "urn:ietf:params:oauth:token-type:jwt".to_string(),
             applies_to: Some("https://rp.example.com".to_string()),
             lifetime: Some(TokenLifetime {
                 created: now,
-                expires: now + Duration::hours(999), // way beyond max
+                expires: now + SignedDuration::from_hours(999), // way beyond max
             }),
             key_type: None,
             key_size: None,
@@ -1037,9 +1036,9 @@ mod tests {
 
         let resp = sts.process_request(request).unwrap();
         // Expires must be clamped to ~2 h from now, not 999 h
-        let delta = resp.lifetime.expires - now;
+        let delta = resp.lifetime.expires.duration_since(now);
         assert!(
-            delta <= Duration::hours(2) + Duration::seconds(5),
+            delta <= SignedDuration::from_hours(2) + SignedDuration::from_secs(5),
             "lifetime should be clamped to max_token_lifetime, got {delta}"
         );
     }
