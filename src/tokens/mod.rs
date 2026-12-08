@@ -51,7 +51,6 @@ impl ValidatedToken {
 /// [`AuthFramework::authenticate`](crate::auth::AuthFramework::authenticate).
 /// Contains the encoded `access_token` string, optional `refresh_token`,
 /// granted scopes, and contextual [`TokenMetadata`].
-#[cfg_attr(feature = "postgres-storage", derive(FromRow))]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AuthToken {
     /// Unique token identifier
@@ -101,6 +100,40 @@ pub struct AuthToken {
 
     /// Additional token metadata
     pub metadata: TokenMetadata,
+}
+
+/// Reads an `auth_tokens` row. The instants come as `issued_at_us` and `expires_at_us`,
+/// microseconds since the Unix epoch.
+#[cfg(feature = "postgres-storage")]
+impl<'r> FromRow<'r, sqlx::postgres::PgRow> for AuthToken {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> std::result::Result<Self, sqlx::Error> {
+        use sqlx::Row;
+        let instant = |column: &str| -> std::result::Result<DateTime<Utc>, sqlx::Error> {
+            let micros: i64 = row.try_get(column)?;
+            DateTime::from_timestamp_micros(micros).ok_or_else(|| sqlx::Error::ColumnDecode {
+                index: column.to_string(),
+                source: "timestamp out of range".into(),
+            })
+        };
+        Ok(Self {
+            token_id: row.try_get("token_id")?,
+            user_id: row.try_get("user_id")?,
+            access_token: row.try_get("access_token")?,
+            token_type: row.try_get("token_type")?,
+            subject: row.try_get("subject")?,
+            issuer: row.try_get("issuer")?,
+            refresh_token: row.try_get("refresh_token")?,
+            issued_at: instant("issued_at_us")?,
+            expires_at: instant("expires_at_us")?,
+            scopes: row.try_get("scopes")?,
+            auth_method: row.try_get("auth_method")?,
+            client_id: row.try_get("client_id")?,
+            user_profile: row.try_get("user_profile")?,
+            permissions: row.try_get("permissions")?,
+            roles: row.try_get("roles")?,
+            metadata: row.try_get("metadata")?,
+        })
+    }
 }
 
 impl std::fmt::Debug for AuthToken {

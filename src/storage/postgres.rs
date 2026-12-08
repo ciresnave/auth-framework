@@ -10,6 +10,32 @@ use sqlx::PgPool;
 use sqlx::Row;
 // use std::time::Duration;
 
+// `sqlx` is built without a date-time crate: instants cross this boundary as microseconds since the
+// Unix epoch, and Postgres converts them to and from its `TIMESTAMPTZ` columns. Writes add whole
+// seconds and the remainder separately: `INTERVAL` multiplication goes through a double, which
+// cannot hold every microsecond count.
+
+/// Every token column, plus the two instants as the microseconds `AuthToken`'s `FromRow` reads.
+macro_rules! select_tokens {
+    ($rest:literal) => {
+        concat!(
+            "SELECT *, ",
+            "(EXTRACT(EPOCH FROM issued_at) * 1000000)::bigint AS issued_at_us, ",
+            "(EXTRACT(EPOCH FROM expires_at) * 1000000)::bigint AS expires_at_us ",
+            "FROM auth_tokens",
+            $rest
+        )
+    };
+}
+
+/// When a KV entry with this TTL expires, in microseconds since the epoch.
+fn expiry_micros(ttl: Option<std::time::Duration>) -> Option<i64> {
+    ttl.map(|d| {
+        let ahead = i64::try_from(d.as_micros()).unwrap_or(0);
+        chrono::Utc::now().timestamp_micros().saturating_add(ahead)
+    })
+}
+
 /// PostgreSQL storage backend
 pub struct PostgresStorage {
     pool: PgPool,
@@ -19,7 +45,7 @@ pub struct PostgresStorage {
 impl PostgresStorage {
     /// Every typed token row, expired or not (ADR-011 slice 4 sweep).
     pub(crate) async fn all_typed_tokens(&self) -> Result<Vec<AuthToken>> {
-        sqlx::query_as::<_, AuthToken>("SELECT * FROM auth_tokens")
+        sqlx::query_as::<_, AuthToken>(select_tokens!(""))
             .fetch_all(&self.pool)
             .await
             .map_err(|e| {
@@ -221,7 +247,8 @@ impl AuthStorage for PostgresStorage {
                 token_id, user_id, access_token, refresh_token, token_type,
                 expires_at, scopes, issued_at, auth_method, subject, issuer,
                 client_id, metadata, user_profile, permissions, roles
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+            ) VALUES ($1, $2, $3, $4, $5, TIMESTAMPTZ 'epoch' + ($6::bigint / 1000000) * INTERVAL '1 second' + ($6::bigint % 1000000) * INTERVAL '1 microsecond', $7,
+                TIMESTAMPTZ 'epoch' + ($8::bigint / 1000000) * INTERVAL '1 second' + ($8::bigint % 1000000) * INTERVAL '1 microsecond', $9, $10, $11, $12, $13, $14, $15, $16)
             ON CONFLICT (token_id) DO UPDATE SET
                 access_token = EXCLUDED.access_token,
                 refresh_token = EXCLUDED.refresh_token,
@@ -236,9 +263,9 @@ impl AuthStorage for PostgresStorage {
         .bind(&token.access_token)
         .bind(&token.refresh_token)
         .bind(&token.token_type)
-        .bind(token.expires_at)
+        .bind(token.expires_at.timestamp_micros())
         .bind(&token.scopes)
-        .bind(token.issued_at)
+        .bind(token.issued_at.timestamp_micros())
         .bind(&token.auth_method)
         .bind(&token.subject)
         .bind(&token.issuer)
@@ -261,33 +288,31 @@ impl AuthStorage for PostgresStorage {
 
     // ... implement other AuthStorage methods
     async fn get_token(&self, token_id: &str) -> Result<Option<AuthToken>> {
-        let row =
-            sqlx::query_as::<_, AuthToken>(r#"SELECT * FROM auth_tokens WHERE token_id = $1"#)
-                .bind(token_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| {
-                    AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
-                        "Failed to fetch token: {}",
-                        e
-                    )))
-                })?;
+        let row = sqlx::query_as::<_, AuthToken>(select_tokens!(" WHERE token_id = $1"))
+            .bind(token_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| {
+                AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
+                    "Failed to fetch token: {}",
+                    e
+                )))
+            })?;
         // An expired token is not returned (the trait asks backends to honour expiry).
         Ok(row.filter(|t| !t.is_expired()))
     }
 
     async fn get_token_by_access_token(&self, access_token: &str) -> Result<Option<AuthToken>> {
-        let row =
-            sqlx::query_as::<_, AuthToken>(r#"SELECT * FROM auth_tokens WHERE access_token = $1"#)
-                .bind(access_token)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| {
-                    AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
-                        "Failed to fetch token by access_token: {}",
-                        e
-                    )))
-                })?;
+        let row = sqlx::query_as::<_, AuthToken>(select_tokens!(" WHERE access_token = $1"))
+            .bind(access_token)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| {
+                AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
+                    "Failed to fetch token by access_token: {}",
+                    e
+                )))
+            })?;
         Ok(row.filter(|t| !t.is_expired()))
     }
 
@@ -298,9 +323,9 @@ impl AuthStorage for PostgresStorage {
                 access_token = $1,
                 refresh_token = $2,
                 token_type = $3,
-                expires_at = $4,
+                expires_at = TIMESTAMPTZ 'epoch' + ($4::bigint / 1000000) * INTERVAL '1 second' + ($4::bigint % 1000000) * INTERVAL '1 microsecond',
                 scopes = $5,
-                issued_at = $6,
+                issued_at = TIMESTAMPTZ 'epoch' + ($6::bigint / 1000000) * INTERVAL '1 second' + ($6::bigint % 1000000) * INTERVAL '1 microsecond',
                 auth_method = $7,
                 subject = $8,
                 issuer = $9,
@@ -315,9 +340,9 @@ impl AuthStorage for PostgresStorage {
         .bind(&token.access_token)
         .bind(&token.refresh_token)
         .bind(&token.token_type)
-        .bind(token.expires_at)
+        .bind(token.expires_at.timestamp_micros())
         .bind(&token.scopes)
-        .bind(token.issued_at)
+        .bind(token.issued_at.timestamp_micros())
         .bind(&token.auth_method)
         .bind(&token.subject)
         .bind(&token.issuer)
@@ -353,17 +378,16 @@ impl AuthStorage for PostgresStorage {
     }
 
     async fn list_user_tokens(&self, user_id: &str) -> Result<Vec<AuthToken>> {
-        let tokens =
-            sqlx::query_as::<_, AuthToken>(r#"SELECT * FROM auth_tokens WHERE user_id = $1"#)
-                .bind(user_id)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|e| {
-                    AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
-                        "Failed to list user tokens: {}",
-                        e
-                    )))
-                })?;
+        let tokens = sqlx::query_as::<_, AuthToken>(select_tokens!(" WHERE user_id = $1"))
+            .bind(user_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| {
+                AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
+                    "Failed to list user tokens: {}",
+                    e
+                )))
+            })?;
         Ok(tokens)
     }
 
@@ -375,7 +399,7 @@ impl AuthStorage for PostgresStorage {
         sqlx::query(
             r#"
             INSERT INTO sessions (session_id, user_id, data, expires_at)
-            VALUES ($1, $2, $3, $4)
+            VALUES ($1, $2, $3, TIMESTAMPTZ 'epoch' + ($4::bigint / 1000000) * INTERVAL '1 second' + ($4::bigint % 1000000) * INTERVAL '1 microsecond')
             ON CONFLICT (session_id) DO UPDATE SET
                 data = EXCLUDED.data,
                 expires_at = EXCLUDED.expires_at
@@ -384,7 +408,7 @@ impl AuthStorage for PostgresStorage {
         .bind(session_id)
         .bind(&data.user_id)
         .bind(serde_json::to_value(data).unwrap_or_default())
-        .bind(data.expires_at)
+        .bind(data.expires_at.timestamp_micros())
         .execute(&self.pool)
         .await
         .map_err(|e| {
@@ -450,14 +474,11 @@ impl AuthStorage for PostgresStorage {
         value: &[u8],
         ttl: Option<std::time::Duration>,
     ) -> Result<()> {
-        let expires_at = ttl.map(|d| {
-            chrono::Utc::now()
-                + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::seconds(0))
-        });
+        let expires_at = expiry_micros(ttl);
         sqlx::query(
             r#"
             INSERT INTO kv_store (key, value, expires_at)
-            VALUES ($1, $2, $3)
+            VALUES ($1, $2, TIMESTAMPTZ 'epoch' + ($3::bigint / 1000000) * INTERVAL '1 second' + ($3::bigint % 1000000) * INTERVAL '1 microsecond')
             ON CONFLICT (key) DO UPDATE SET
                 value = EXCLUDED.value,
                 expires_at = EXCLUDED.expires_at
@@ -483,15 +504,12 @@ impl AuthStorage for PostgresStorage {
         value: &[u8],
         ttl: Option<std::time::Duration>,
     ) -> Result<bool> {
-        let expires_at = ttl.map(|d| {
-            chrono::Utc::now()
-                + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::seconds(0))
-        });
+        let expires_at = expiry_micros(ttl);
         // One statement: insert, or take over an EXPIRED row; a live row is left alone.
         let result = sqlx::query(
             r#"
             INSERT INTO kv_store (key, value, expires_at)
-            VALUES ($1, $2, $3)
+            VALUES ($1, $2, TIMESTAMPTZ 'epoch' + ($3::bigint / 1000000) * INTERVAL '1 second' + ($3::bigint % 1000000) * INTERVAL '1 microsecond')
             ON CONFLICT (key) DO UPDATE SET
                 value = EXCLUDED.value,
                 expires_at = EXCLUDED.expires_at
@@ -522,10 +540,7 @@ impl AuthStorage for PostgresStorage {
         if remove.is_empty() {
             return Ok(false);
         }
-        let expires_at = ttl.map(|d| {
-            chrono::Utc::now()
-                + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::seconds(0))
-        });
+        let expires_at = expiry_micros(ttl);
         let fail = |what: &str, e: sqlx::Error| {
             AuthError::Storage(crate::errors::StorageError::operation_failed(format!(
                 "Failed to swap kv ({what}): {e}"
@@ -555,7 +570,7 @@ impl AuthStorage for PostgresStorage {
         let inserted = sqlx::query(
             r#"
             INSERT INTO kv_store (key, value, expires_at)
-            VALUES ($1, $2, $3)
+            VALUES ($1, $2, TIMESTAMPTZ 'epoch' + ($3::bigint / 1000000) * INTERVAL '1 second' + ($3::bigint % 1000000) * INTERVAL '1 microsecond')
             ON CONFLICT (key) DO UPDATE SET
                 value = EXCLUDED.value,
                 expires_at = EXCLUDED.expires_at

@@ -446,7 +446,6 @@
   # It adds no code: sqlx-sqlite already depends on it and picks its features.
   libsqlite3-sys = { version = ">=0.39, <0.41", optional = true }
   sqlx = { version = "0.9.1", features = [
-    "chrono",
     "runtime-tokio",
     "tls-rustls",
     "uuid",
