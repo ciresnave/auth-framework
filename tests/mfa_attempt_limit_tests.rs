@@ -53,7 +53,7 @@ mod mfa_attempt_limit_tests {
         let secret = base32::decode(base32::Alphabet::Rfc4648 { padding: false }, SECRET_B32)
             .or_else(|| base32::decode(base32::Alphabet::Rfc4648 { padding: true }, SECRET_B32))
             .unwrap();
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = jiff::Timestamp::now().as_second() as u64;
         totp_lite::totp_custom::<totp_lite::Sha1>(30, 6, &secret, now)
     }
 
@@ -63,7 +63,7 @@ mod mfa_attempt_limit_tests {
         let secret = base32::decode(base32::Alphabet::Rfc4648 { padding: false }, SECRET_B32)
             .or_else(|| base32::decode(base32::Alphabet::Rfc4648 { padding: true }, SECRET_B32))
             .unwrap();
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = jiff::Timestamp::now().as_second() as u64;
         let valid: Vec<String> = [now, now + 30, now.saturating_sub(30)]
             .iter()
             .map(|t| totp_lite::totp_custom::<totp_lite::Sha1>(30, 6, &secret, *t))

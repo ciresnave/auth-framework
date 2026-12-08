@@ -436,7 +436,7 @@ impl RedisRateLimiter {
         conn: &mut redis::aio::MultiplexedConnection,
         key: &str,
     ) -> Result<RateLimitResult> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let window_start = now - self.config.window_duration.as_secs() as i64;
         let redis_key = format!("rate_limit:sliding:{}", key);
 
@@ -495,7 +495,7 @@ impl RedisRateLimiter {
         use redis::AsyncCommands;
 
         let window_size = self.config.window_duration.as_secs();
-        let current_window = chrono::Utc::now().timestamp() / window_size as i64;
+        let current_window = jiff::Timestamp::now().as_second() / window_size as i64;
         let redis_key = format!("rate_limit:fixed:{}:{}", key, current_window);
 
         // Increment counter and set expiry
@@ -517,13 +517,14 @@ impl RedisRateLimiter {
                 remaining: self.config.max_requests - count,
                 reset_at: Instant::now()
                     + Duration::from_secs(
-                        window_size - (chrono::Utc::now().timestamp() % window_size as i64) as u64,
+                        window_size
+                            - (jiff::Timestamp::now().as_second() % window_size as i64) as u64,
                     ),
             })
         } else {
             Ok(RateLimitResult::Denied {
                 retry_after: Duration::from_secs(
-                    window_size - (chrono::Utc::now().timestamp() % window_size as i64) as u64,
+                    window_size - (jiff::Timestamp::now().as_second() % window_size as i64) as u64,
                 ),
                 total_hits: count,
             })
@@ -536,7 +537,7 @@ impl RedisRateLimiter {
         key: &str,
     ) -> Result<RateLimitResult> {
         let redis_key = format!("rate_limit:bucket:{}", key);
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = jiff::Timestamp::now().as_millisecond();
         let refill_rate =
             self.config.max_requests as f64 / self.config.window_duration.as_secs_f64();
         let bucket_size = self.config.max_requests + self.config.burst_allowance.unwrap_or(0);

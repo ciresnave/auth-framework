@@ -820,7 +820,7 @@ impl MfaManager {
             crate::errors::AuthError::validation("Invalid emergency bypass token claims")
         })?;
 
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         if now >= claims.exp {
             return Err(crate::errors::AuthError::validation(
                 "Emergency bypass token has expired",
@@ -870,7 +870,7 @@ impl MfaManager {
         }
 
         let secret = Self::emergency_bypass_secret()?;
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let exp = now
             + i64::try_from(lifetime.as_secs()).map_err(|_| {
                 crate::errors::AuthError::validation(
@@ -930,7 +930,11 @@ impl MfaManager {
             "Emergency MFA bypass granted"
         );
 
-        let bypass_key = format!("mfa_bypass:{}:{}", user_id, chrono::Utc::now().timestamp());
+        let bypass_key = format!(
+            "mfa_bypass:{}:{}",
+            user_id,
+            jiff::Timestamp::now().as_second()
+        );
         let bypass_data = serde_json::json!({
             "admin_user_id": claims.admin_user_id,
             "target_user_id": claims.target_user_id,

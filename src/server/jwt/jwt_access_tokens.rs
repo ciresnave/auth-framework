@@ -182,7 +182,7 @@ impl JwtAccessTokenBuilder {
         }
 
         // Validate expiration is in the future
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         if claims.exp <= now {
             return Err(AuthError::token(
                 "JWT access token expiration must be in the future",
@@ -306,7 +306,7 @@ impl JwtAccessTokenValidator {
         }
 
         // Additional security validations
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         // Check token is not expired
         if claims.exp <= now {
@@ -598,8 +598,8 @@ mod tests {
             sub: "".to_string(), // Invalid empty subject
             aud: vec!["https://api.example.com".to_string()],
             exp: (Utc::now() + Duration::hours(1)).timestamp(),
-            iat: Utc::now().timestamp(),
-            nbf: Some(Utc::now().timestamp()),
+            iat: jiff::Timestamp::now().as_second(),
+            nbf: Some(jiff::Timestamp::now().as_second()),
             jti: "test-jti".to_string(),
             client_id: "test-client".to_string(),
             scope: None,
@@ -623,8 +623,8 @@ mod tests {
             sub: "test-user".to_string(),
             aud: vec!["https://api.example.com".to_string()],
             exp: (Utc::now() + Duration::hours(1)).timestamp(),
-            iat: Utc::now().timestamp(),
-            nbf: Some(Utc::now().timestamp()),
+            iat: jiff::Timestamp::now().as_second(),
+            nbf: Some(jiff::Timestamp::now().as_second()),
             jti: "test-jti".to_string(),
             client_id: "test-client".to_string(),
             scope: Some("read write".to_string()),

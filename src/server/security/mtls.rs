@@ -428,7 +428,7 @@ impl MutualTlsManager {
         let mut errors = Vec::new();
 
         // Check certificate validity period
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         if cert.validity().not_before.timestamp() > now {
             errors.push("Certificate is not yet valid".to_string());
         }
@@ -591,7 +591,7 @@ pub(crate) fn verify_chain_for_usage(
     // webpki checks the validity period of every certificate on the path EXCEPT the trust
     // anchor (an anchor is just a name, a key and constraints to it), so an expired CA would
     // stay trusted forever. Drop anchors that are not valid right now.
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let current_anchors: Vec<&Vec<u8>> = anchors_der
         .iter()
         .filter(|der| {

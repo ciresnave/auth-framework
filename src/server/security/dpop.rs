@@ -1258,7 +1258,7 @@ mod dpop_regression {
                     SecureJwtValidator::new(SecureJwtConfig::default()).unwrap(),
                 ),
                 key: ec_key(),
-                now: Utc::now().timestamp(),
+                now: jiff::Timestamp::now().as_second(),
             }
         }
 
@@ -1773,7 +1773,7 @@ mod dpop_regression {
 
     /// An access token as the validator wants it; `edit` changes one thing about it.
     fn jwt_with(secret: &[u8], jkt: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let mut claims = json!({
             "iss": "auth-framework", "sub": "user-1", "aud": AUD, "exp": now + 300,
             "nbf": now - 1, "iat": now, "jti": uuid::Uuid::new_v4().to_string(),
@@ -1830,7 +1830,7 @@ mod dpop_regression {
         let dpop = jwt_manager();
         let jkt = dpop.create_dpop_confirmation(&f.key.1).unwrap().jkt;
         let other = ec_key();
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         // (token, signer of the proof, ath override, audience asked for, reason)
         let cases = vec![
@@ -1966,7 +1966,7 @@ mod dpop_regression {
         let f = Fixture::new();
         let jkt = dpop.create_dpop_confirmation(&f.key.1).unwrap().jkt;
         let claims = |jti: &str| {
-            let now = Utc::now().timestamp();
+            let now = jiff::Timestamp::now().as_second();
             json!({
                 "iss": "auth-framework", "sub": "user-1", "aud": AUD, "exp": now + 300,
                 "nbf": now - 1, "iat": now, "jti": jti, "scope": "read", "typ": "access",

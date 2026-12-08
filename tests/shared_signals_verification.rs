@@ -26,7 +26,7 @@ fn event(data: serde_json::Value) -> SecurityEvent {
 }
 
 fn jwt_signed_with(secret: &str) -> String {
-    let claims = json!({ "exp": chrono::Utc::now().timestamp() + 600 });
+    let claims = json!({ "exp": jiff::Timestamp::now().as_second() + 600 });
     encode(
         &Header::new(Algorithm::HS256),
         &claims,

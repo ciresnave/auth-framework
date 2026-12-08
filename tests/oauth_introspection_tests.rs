@@ -151,7 +151,7 @@ async fn test_introspect_expired_oauth2_token() {
     let expires_at_str = retrieved["expires_at"].as_str().unwrap();
     let expires_at = chrono::DateTime::parse_from_rfc3339(expires_at_str).unwrap();
     assert!(
-        expires_at.timestamp() < chrono::Utc::now().timestamp(),
+        expires_at.timestamp() < jiff::Timestamp::now().as_second(),
         "Token should be expired"
     );
 }

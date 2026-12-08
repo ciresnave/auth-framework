@@ -575,7 +575,7 @@ impl ClientRegistrationManager {
             client_secret,
             registration_access_token,
             registration_client_uri: format!("{}/register/{}", self.config.base_url, client_id),
-            client_id_issued_at: Some(Utc::now().timestamp()),
+            client_id_issued_at: Some(jiff::Timestamp::now().as_second()),
             client_secret_expires_at: client_secret_expires_at.map(|dt| dt.timestamp()),
             redirect_uris: request.redirect_uris,
             token_endpoint_auth_method: request.token_endpoint_auth_method,

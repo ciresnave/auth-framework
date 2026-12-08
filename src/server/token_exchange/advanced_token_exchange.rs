@@ -1309,7 +1309,7 @@ impl AdvancedTokenExchangeManager {
             "sub": audit_info.subject_info.subject,
             "aud": "audit-verification",
             "exp": (Utc::now() + Duration::seconds(3600)).timestamp(),
-            "iat": Utc::now().timestamp(),
+            "iat": jiff::Timestamp::now().as_second(),
             "exchange_id": audit_info.exchange_id,
             "exchange_type": audit_info.exchange_type,
             "timestamp": audit_info.timestamp,
@@ -1347,7 +1347,7 @@ impl AdvancedTokenExchangeManager {
             "iss": "advanced-token-exchange",
             "aud": "delegation-context",
             "exp": (Utc::now() + Duration::seconds(1800)).timestamp(), // 30 minutes
-            "iat": Utc::now().timestamp(),
+            "iat": jiff::Timestamp::now().as_second(),
             "transaction_id": context.transaction_id,
             "delegation_chain_length": context.delegation_chain.len(),
             "delegation_chain": context.delegation_chain,

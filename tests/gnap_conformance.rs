@@ -65,7 +65,7 @@ fn dpop_header(signer: &ClientKey, named: &ClientKey, htm: &str, htu: &str, jti:
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let header = serde_json::json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": named.jwk});
     let claims = serde_json::json!({
-        "jti": jti, "htm": htm, "htu": htu, "iat": chrono::Utc::now().timestamp()
+        "jti": jti, "htm": htm, "htu": htu, "iat": jiff::Timestamp::now().as_second()
     });
     let si = format!(
         "{}.{}",

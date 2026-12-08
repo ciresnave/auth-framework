@@ -277,7 +277,7 @@ pub async fn verify_mfa(
                         };
 
                     // Verify the supplied code (±1 window for clock skew).
-                    let now = chrono::Utc::now().timestamp() as u64;
+                    let now = jiff::Timestamp::now().as_second() as u64;
                     if !verify_totp_code(&req.totp_code, &secret_bytes, now) {
                         return ApiResponse::error_typed("MFA_INVALID_CODE", "Invalid TOTP code");
                     }
@@ -410,7 +410,7 @@ pub async fn disable_mfa(
                             }
                         };
 
-                    let now = chrono::Utc::now().timestamp() as u64;
+                    let now = jiff::Timestamp::now().as_second() as u64;
                     if !verify_totp_code(&req.totp_code, &secret_bytes, now) {
                         return ApiResponse::error_typed("MFA_INVALID_CODE", "Invalid TOTP code");
                     }

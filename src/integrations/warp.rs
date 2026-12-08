@@ -377,7 +377,7 @@ fn validate_token_secure(token_str: &str) -> Result<AuthToken> {
     })?;
 
     // Check token expiration
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     if exp < now {
         return Err(AuthError::auth_method(
             "warp_integration",
@@ -539,8 +539,8 @@ mod tests {
         let header = Header::new(Algorithm::HS256);
         let claims = json!({
             "sub": "test_user",
-            "exp": chrono::Utc::now().timestamp() + 3600, // 1 hour from now
-            "iat": chrono::Utc::now().timestamp(),
+            "exp": jiff::Timestamp::now().as_second() + 3600, // 1 hour from now
+            "iat": jiff::Timestamp::now().as_second(),
             "scope": "read write"
         });
         let secret = b"test_secret_key_32_bytes_minimum!";
@@ -692,8 +692,9 @@ mod tests {
         use base64::Engine;
         let header =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"alg\":\"HS256\"}");
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(format!("{{\"exp\":{}}}", chrono::Utc::now().timestamp() + 3600).as_bytes());
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            format!("{{\"exp\":{}}}", jiff::Timestamp::now().as_second() + 3600).as_bytes(),
+        );
         let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"sig");
         let jwt = format!("{header}.{payload}.{sig}");
         let result = validate_token_secure(&jwt);
@@ -722,7 +723,7 @@ mod tests {
         use base64::Engine;
         let header =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"alg\":\"HS256\"}");
-        let past = chrono::Utc::now().timestamp() - 3600;
+        let past = jiff::Timestamp::now().as_second() - 3600;
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(format!("{{\"sub\":\"user1\",\"exp\":{past}}}").as_bytes());
         let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"sig");
@@ -753,11 +754,11 @@ mod tests {
         use base64::Engine;
         let header =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"alg\":\"HS256\"}");
-        let exp = chrono::Utc::now().timestamp() + 3600;
+        let exp = jiff::Timestamp::now().as_second() + 3600;
         let payload_json = serde_json::json!({
             "sub": "user1",
             "exp": exp,
-            "iat": chrono::Utc::now().timestamp(),
+            "iat": jiff::Timestamp::now().as_second(),
             "scope": "read write admin",
             "client_id": "my-client",
             "iss": "my-issuer",
@@ -787,7 +788,7 @@ mod tests {
         use base64::Engine;
         let header =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"alg\":\"HS256\"}");
-        let exp = chrono::Utc::now().timestamp() + 3600;
+        let exp = jiff::Timestamp::now().as_second() + 3600;
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(format!("{{\"sub\":\"user1\",\"exp\":{exp}}}").as_bytes());
         let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"sig");

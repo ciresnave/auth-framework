@@ -31,7 +31,7 @@ use std::time::Duration;
 const BENCH_SECRET: &str = "bench-secret-key-must-be-at-least-32-chars-long";
 
 fn make_claims() -> SecureJwtClaims {
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     SecureJwtClaims {
         sub: "bench-user-001".to_string(),
         iss: "auth-framework".to_string(),

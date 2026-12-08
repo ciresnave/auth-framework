@@ -440,7 +440,7 @@ mod webauthn_ceremony_tests {
     }
 
     fn totp_now(secret: &[u8]) -> String {
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = jiff::Timestamp::now().as_second() as u64;
         totp_lite::totp_custom::<totp_lite::Sha1>(30, 6, secret, now)
     }
 

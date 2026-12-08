@@ -1337,7 +1337,7 @@ impl EnhancedCibaManager {
         }
 
         // Round to hour for same-hour consistency while limiting replay window
-        let hour_timestamp = chrono::Utc::now().timestamp() / 3600;
+        let hour_timestamp = jiff::Timestamp::now().as_second() / 3600;
         hasher.update(hour_timestamp.to_le_bytes());
 
         Ok(format!("device_fp_{}", hex::encode(hasher.finalize())))
@@ -1736,7 +1736,7 @@ mod tests {
     }
 
     fn hint_payload(sub: &str) -> String {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         serde_json::json!({
             "sub": sub, "iss": "auth-framework-ciba", "aud": "test_client",
             "iat": now, "nbf": now, "exp": now + 600

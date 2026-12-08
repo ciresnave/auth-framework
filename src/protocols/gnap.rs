@@ -6864,7 +6864,7 @@ mod proof_verification_tests {
         let jwk = serde_json::to_value(&named.jwk).unwrap();
         let header = json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": jwk});
         let claims = json!({
-            "jti": jti, "htm": htm, "htu": htu, "iat": chrono::Utc::now().timestamp()
+            "jti": jti, "htm": htm, "htu": htu, "iat": jiff::Timestamp::now().as_second()
         });
         let si = format!(
             "{}.{}",
@@ -9289,7 +9289,7 @@ mod httpsig_proof_tests {
     /// The headers of a POST to `URI` with `BODY`, signed by `signer` with `nonce`.
     fn signed_headers(signer: &Signer, nonce: &str, token: Option<&str>) -> Vec<(String, String)> {
         let digest = super::super::gnap_httpsig::content_digest_header("sha-256", BODY).unwrap();
-        let created = chrono::Utc::now().timestamp();
+        let created = jiff::Timestamp::now().as_second();
         let auth = token.map(|t| format!("GNAP {t}"));
         let (covered, auth_line) = match &auth {
             Some(a) => (
@@ -9444,7 +9444,7 @@ mod httpsig_proof_tests {
         let std = base64::engine::general_purpose::STANDARD;
         let digest = super::super::gnap_httpsig::content_digest_header("sha-256", body).unwrap();
         let auth = format!("GNAP {token}");
-        let created = chrono::Utc::now().timestamp();
+        let created = jiff::Timestamp::now().as_second();
         let plain = "\"@method\" \"@target-uri\" \"content-digest\" \"authorization\"";
         let lines = format!(
             "\"@method\": POST
@@ -9668,7 +9668,7 @@ mod httpsig_proof_tests {
         let svc = service();
         let key = signer();
         let other = signer();
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let good = attached_jws(&key, b"{}", now);
 
         // Refutations: no body, and a JWS by another key, are refused.
@@ -9692,7 +9692,7 @@ mod httpsig_proof_tests {
         let svc = service();
         let key = signer();
         let other = signer();
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let header = |s: &Signer| vec![("Detached-JWS".to_string(), detached_jws(s, now, None))];
 
         // Refutations: no header, and a signature by another key, are refused.
@@ -9716,7 +9716,7 @@ mod httpsig_proof_tests {
         use sha2::{Digest, Sha256};
         let header = serde_json::json!({
             "alg": "ES256", "typ": "gnap-binding-rotation-jws", "htm": "POST", "uri": URI,
-            "created": chrono::Utc::now().timestamp(),
+            "created": jiff::Timestamp::now().as_second(),
             "ath": b64(&Sha256::digest(token.as_bytes())),
         });
         let (h, p) = (b64(header.to_string().as_bytes()), b64(payload));
@@ -9750,7 +9750,7 @@ mod httpsig_proof_tests {
     async fn a_jws_bound_token_rotates_to_a_new_key_only_with_both_keys_proofs() {
         let svc = service();
         let (key, new, other) = (signer(), signer(), signer());
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let issued = issue_attached(&svc, &key, attached_jws(&key, b"{}", now).as_bytes())
             .await
             .unwrap();
@@ -9800,7 +9800,7 @@ mod httpsig_proof_tests {
      {
         let svc = service();
         let (key, new) = (signer(), signer());
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let thumbprint = |s: &Signer| GnapService::jwk_thumbprint(&s.jwk).unwrap();
 
         // 11.21 / 11.31: the token is bound to the key the client presented, not to any key the

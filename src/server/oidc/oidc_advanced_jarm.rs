@@ -1201,7 +1201,7 @@ impl AdvancedJarmManager {
         // Check expiration
         if let Some(exp) = claims.get("exp") {
             if let Some(exp_time) = exp.as_i64() {
-                if Utc::now().timestamp() > exp_time {
+                if jiff::Timestamp::now().as_second() > exp_time {
                     errors.push("Token has expired".to_string());
                 }
             } else {

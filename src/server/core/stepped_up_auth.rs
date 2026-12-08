@@ -1157,7 +1157,7 @@ impl SteppedUpAuthManager {
             updated_metadata.insert("auth_level".to_string(), format!("{:?}", auth_level));
             updated_metadata.insert(
                 "auth_level_updated_at".to_string(),
-                Utc::now().timestamp().to_string(),
+                jiff::Timestamp::now().as_second().to_string(),
             );
 
             // The session manager would need an update_metadata method for this to work properly
@@ -1278,7 +1278,7 @@ impl SteppedUpAuthManager {
         match self.session_manager.get_session(session_id) {
             Some(session) => {
                 // Check if session is authenticated and hasn't expired
-                let now = chrono::Utc::now().timestamp() as u64;
+                let now = jiff::Timestamp::now().as_second() as u64;
                 let is_valid = matches!(
                     session.state,
                     crate::server::oidc::oidc_session_management::OidcSessionState::Authenticated

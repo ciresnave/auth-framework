@@ -701,9 +701,9 @@ impl FapiManager {
                 FapiRequestObject {
                     iss: par_request.client_id.clone(),
                     aud: self.config.issuer.clone(),
-                    iat: Utc::now().timestamp(),
-                    exp: Utc::now().timestamp() + 300, // 5 minutes
-                    nbf: Some(Utc::now().timestamp()),
+                    iat: jiff::Timestamp::now().as_second(),
+                    exp: jiff::Timestamp::now().as_second() + 300, // 5 minutes
+                    nbf: Some(jiff::Timestamp::now().as_second()),
                     jti: uuid::Uuid::new_v4().to_string(),
                     response_type: par_request.response_type,
                     client_id: par_request.client_id,
@@ -845,7 +845,7 @@ impl FapiManager {
                 }
 
                 // Additional FAPI validations using the validated claims
-                let now = Utc::now().timestamp();
+                let now = jiff::Timestamp::now().as_second();
 
                 // Check request object age
                 if request_object_too_old(now, fapi_claims.iat, self.config.max_request_age) {
@@ -2003,7 +2003,7 @@ mod tests {
 
         // Validate expiration
         if let Some(exp) = parsed.get("exp").and_then(|v| v.as_i64()) {
-            let now = chrono::Utc::now().timestamp();
+            let now = jiff::Timestamp::now().as_second();
             if exp <= now {
                 return Err("Request object has expired".to_string());
             }
@@ -2149,7 +2149,7 @@ mod request_object_age {
     const CLIENT: &str = "client-1";
 
     fn request_object(enc: &EncodingKey, iat: i64) -> String {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let claims = json!({
             "iss": CLIENT, "sub": CLIENT, "aud": ISS, "exp": now + 300, "nbf": now - 1,
             "iat": iat, "jti": Uuid::new_v4().to_string(), "scope": "read", "typ": "access",
@@ -2190,7 +2190,7 @@ mod request_object_age {
             Arc::new(PrivateKeyJwtManager::new(validator())),
             Arc::new(secure),
         );
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         m.validate_request_object(&request_object(&enc, now))
             .await
             .expect("a fresh request object is accepted");
@@ -2212,7 +2212,7 @@ mod request_object_age {
 
     #[test]
     fn an_age_that_cannot_be_represented_is_too_old() {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         assert!(!request_object_too_old(now, now, 60));
         assert!(!request_object_too_old(now, now - 60, 60));
         assert!(request_object_too_old(now, now - 61, 60));
@@ -2350,7 +2350,7 @@ mod dpop_regression {
     /// A bound access token written out by hand, so the proof cases do not depend on how the
     /// manager mints tokens (that has its own test below).
     fn token_for(secret: &[u8], jkt: &str) -> String {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         sign_hs256(
             secret,
             &json!({
@@ -2398,7 +2398,7 @@ mod dpop_regression {
                 tok,
                 key_a,
                 key_b,
-                now: Utc::now().timestamp(),
+                now: jiff::Timestamp::now().as_second(),
             }
         }
 
@@ -2539,7 +2539,7 @@ mod dpop_regression {
             key: &key,
             htm: "GET",
             htu: URI,
-            iat: Utc::now().timestamp(),
+            iat: jiff::Timestamp::now().as_second(),
             jti: "j-minted",
             ath: Some(ath_of(&tok)),
             der: false,
@@ -2554,7 +2554,7 @@ mod dpop_regression {
     #[tokio::test]
     async fn a_cnf_that_names_no_checkable_binding_is_refused() {
         let (m, _dpop, secret) = manager();
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         for (cnf, what) in [
             (json!({}), "empty cnf"),
             (json!({"foo": "bar"}), "unknown member only"),
@@ -2635,7 +2635,7 @@ mod dpop_regression {
             key: &client,
             htm: "GET",
             htu: URI,
-            iat: Utc::now().timestamp(),
+            iat: jiff::Timestamp::now().as_second(),
             jti: "j-rs256",
             ath: Some(ath_of(&tok)),
             der: false,
@@ -2659,7 +2659,7 @@ mod dpop_regression {
             .self_signed(&rcgen::KeyPair::generate().unwrap())
             .unwrap();
         let x5t = B64.encode(Sha256::digest(cert.der().as_ref()));
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         // A token bound to both a key and a certificate.
         let tok = sign_hs256(
             &secret,

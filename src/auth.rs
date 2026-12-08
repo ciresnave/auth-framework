@@ -321,7 +321,7 @@ pub(crate) async fn revoke_user_credentials(
     storage: &dyn AuthStorage,
     user_id: &str,
 ) -> Result<()> {
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = jiff::Timestamp::now().as_millisecond();
     storage
         .store_kv(
             &credentials_not_before_key(user_id),
@@ -1912,7 +1912,7 @@ impl AuthFramework {
         .await?;
 
         let remaining =
-            Duration::from_secs((claims.exp - chrono::Utc::now().timestamp()).max(60) as u64);
+            Duration::from_secs((claims.exp - jiff::Timestamp::now().as_second()).max(60) as u64);
         // A revoked chain stays revoked for as long as its NEWEST token could live.
         let family_ttl = self.config.refresh_token_lifetime + Duration::from_secs(60);
         let consumed_key = format!("refresh_consumed:{}", claims.jti);

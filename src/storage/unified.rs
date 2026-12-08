@@ -365,7 +365,7 @@ impl AuthStorage for UnifiedStorage {
             StorageKey::Token(token.token_id.clone()),
             StorageData::Token(Box::new(token.clone())),
             Some(Duration::from_secs(
-                (token.expires_at.timestamp() - chrono::Utc::now().timestamp()) as u64,
+                (token.expires_at.timestamp() - jiff::Timestamp::now().as_second()) as u64,
             )),
         )?;
 
@@ -374,7 +374,7 @@ impl AuthStorage for UnifiedStorage {
             StorageKey::AccessToken(token.access_token.clone()),
             StorageData::TokenRef(token.token_id.clone()),
             Some(Duration::from_secs(
-                (token.expires_at.timestamp() - chrono::Utc::now().timestamp()) as u64,
+                (token.expires_at.timestamp() - jiff::Timestamp::now().as_second()) as u64,
             )),
         )?;
 
@@ -476,7 +476,7 @@ impl AuthStorage for UnifiedStorage {
     async fn store_session(&self, session_id: &str, session: &SessionData) -> Result<()> {
         // Store the main session
         let ttl = Some(Duration::from_secs(
-            (session.expires_at.timestamp() - chrono::Utc::now().timestamp()) as u64,
+            (session.expires_at.timestamp() - jiff::Timestamp::now().as_second()) as u64,
         ));
 
         self.store_internal(

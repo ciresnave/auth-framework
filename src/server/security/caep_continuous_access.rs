@@ -861,7 +861,7 @@ impl CaepManager {
                         );
                         events.insert(
                             "timestamp".to_string(),
-                            serde_json::json!(Utc::now().timestamp()),
+                            serde_json::json!(jiff::Timestamp::now().as_second()),
                         );
                         events
                     }),
@@ -934,7 +934,7 @@ impl CaepManager {
             "sub": logout_request.sub,
             "aud": ["caep-manager"],
             "exp": (chrono::Utc::now() + chrono::Duration::minutes(5)).timestamp(),
-            "iat": chrono::Utc::now().timestamp(),
+            "iat": jiff::Timestamp::now().as_second(),
             "jti": uuid::Uuid::new_v4().to_string(),
             "sid": logout_request.sid,
             "events": {

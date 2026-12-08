@@ -32,7 +32,9 @@ macro_rules! select_tokens {
 fn expiry_micros(ttl: Option<std::time::Duration>) -> Option<i64> {
     ttl.map(|d| {
         let ahead = i64::try_from(d.as_micros()).unwrap_or(0);
-        chrono::Utc::now().timestamp_micros().saturating_add(ahead)
+        jiff::Timestamp::now()
+            .as_microsecond()
+            .saturating_add(ahead)
     })
 }
 
