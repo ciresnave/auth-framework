@@ -1,1 +1,0 @@
-**Security: RUSTSEC-2026-0649 and RUSTSEC-2026-0650.** `Cargo.lock` takes `serde_json` 1.0.157. `bergshamra` moves to 0.12, whose `tsp-ltv` 0.7 does not use `chrono`. The rc347 and rc348 entries now name their advisory, GHSA-742x-c9cx-9g4v.
