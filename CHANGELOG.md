@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0-rc96] - 2026-12-06
 
+Advisory: GHSA-742x-c9cx-9g4v.
+
 ### Changed
 
 - **Breaking: API keys always need an account record; tokens and sessions accept a record-less subject unless `federated_subjects` is set to false.** New `AuthConfig::federated_subjects` (and `SessionManager::with_federated_subjects`) decides whether token and session validation accept a subject with no local record (a federated identity); it is **on by default on this line**, so existing deployments keep working, and `false` refuses such a subject. `AuthConfig` has a new public field, so a struct literal must set it. Tests: `tests/account_record_tests.rs`.
