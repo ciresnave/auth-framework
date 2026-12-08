@@ -162,7 +162,7 @@ pub enum ThresholdComparison {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DataPoint {
     /// Timestamp (for time series)
-    pub timestamp: Option<chrono::DateTime<chrono::Utc>>,
+    pub timestamp: Option<jiff::Timestamp>,
 
     /// Category label (for categorical data)
     pub label: Option<String>,
@@ -197,7 +197,7 @@ pub struct WidgetData {
     pub widget_id: String,
 
     /// Last updated timestamp
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: jiff::Timestamp,
 
     /// Chart series data
     pub series: Vec<ChartSeries>,
@@ -259,10 +259,10 @@ pub struct Dashboard {
     pub tags: Vec<String>,
 
     /// Created timestamp
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
 
     /// Last modified timestamp
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// Dashboard manager
@@ -304,7 +304,7 @@ impl DashboardManager {
     /// Update dashboard
     pub async fn update_dashboard(&mut self, dashboard: Dashboard) -> Result<(), AnalyticsError> {
         let mut updated_dashboard = dashboard;
-        updated_dashboard.updated_at = chrono::Utc::now();
+        updated_dashboard.updated_at = jiff::Timestamp::now();
         self.dashboards
             .insert(updated_dashboard.id.clone(), updated_dashboard);
         Ok(())
@@ -366,7 +366,7 @@ impl DashboardManager {
 
         Ok(WidgetData {
             widget_id: widget.id.clone(),
-            updated_at: chrono::Utc::now(),
+            updated_at: jiff::Timestamp::now(),
             series,
             summary: Some(summary),
             alert_status,
@@ -486,8 +486,8 @@ impl DashboardManager {
                 },
             ],
             tags: vec!["rbac".to_string(), "overview".to_string()],
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
+            updated_at: jiff::Timestamp::now(),
         };
 
         self.create_dashboard(dashboard).await?;

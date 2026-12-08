@@ -86,7 +86,7 @@ pub struct AnalyticsEvent {
     pub event_type: RbacEventType,
 
     /// Timestamp
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
 
     /// User ID (if applicable)
     pub user_id: Option<String>,
@@ -147,7 +147,7 @@ pub struct RoleUsageStats {
     pub denied_access: u64,
 
     /// Last time this role was used
-    pub last_used: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_used: Option<jiff::Timestamp>,
 
     /// Average response time for permission checks (ms)
     pub avg_response_time_ms: f64,
@@ -201,7 +201,7 @@ pub struct UserActivity {
     pub activity_count: u64,
 
     /// Last activity timestamp
-    pub last_activity: chrono::DateTime<chrono::Utc>,
+    pub last_activity: jiff::Timestamp,
 }
 
 /// Security compliance metrics
@@ -264,7 +264,7 @@ pub struct PerformanceMetrics {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeSeriesData {
     /// Timestamp
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
 
     /// Metric value
     pub value: f64,
@@ -607,7 +607,7 @@ impl AnalyticsManager {
             permission_check_timestamps.last(),
         ) {
             (Some(first), Some(last)) if permission_check_timestamps.len() > 1 => {
-                let span_seconds = (*last - *first).num_seconds().max(1) as f64;
+                let span_seconds = (*last - *first).as_secs().max(1) as f64;
                 permission_check_timestamps.len() as f64 / span_seconds
             }
             _ => 0.0,
@@ -745,7 +745,7 @@ impl AnalyticsManager {
         Ok(AnalyticsReport {
             report_type,
             time_range,
-            generated_at: chrono::Utc::now(),
+            generated_at: jiff::Timestamp::now(),
             role_stats,
             permission_stats,
             compliance_metrics: compliance_metrics.clone(),
@@ -810,33 +810,31 @@ impl AnalyticsManager {
 /// Time range for analytics queries
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeRange {
-    pub start: chrono::DateTime<chrono::Utc>,
-    pub end: chrono::DateTime<chrono::Utc>,
+    pub start: jiff::Timestamp,
+    pub end: jiff::Timestamp,
 }
 
 impl TimeRange {
     /// Create time range for the last N hours
     pub fn last_hours(hours: u32) -> Self {
-        let end = chrono::Utc::now();
-        let start = end - chrono::Duration::hours(hours as i64);
+        let end = jiff::Timestamp::now();
+        let start = end - jiff::SignedDuration::from_hours(i64::from(hours));
         Self { start, end }
     }
 
     /// Create time range for the last N days
     pub fn last_days(days: u32) -> Self {
-        let end = chrono::Utc::now();
-        let start = end - chrono::Duration::days(days as i64);
+        let end = jiff::Timestamp::now();
+        let start = end - jiff::SignedDuration::from_hours(i64::from(days) * 24);
         Self { start, end }
     }
 
     /// Create time range for today
     pub fn today() -> Self {
-        let now = chrono::Utc::now();
-        let start = now
-            .date_naive()
-            .and_hms_opt(0, 0, 0)
-            .expect("0,0,0 are valid h/m/s values")
-            .and_utc();
+        let now = jiff::Timestamp::now();
+        let into_day =
+            jiff::SignedDuration::new(now.as_second().rem_euclid(86_400), now.subsec_nanosecond());
+        let start = now - into_day;
         let end = now;
         Self { start, end }
     }
@@ -864,7 +862,7 @@ pub enum ReportType {
 pub struct AnalyticsReport {
     pub report_type: ReportType,
     pub time_range: TimeRange,
-    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub generated_at: jiff::Timestamp,
     pub role_stats: Vec<RoleUsageStats>,
     pub permission_stats: Vec<PermissionUsageStats>,
     pub compliance_metrics: ComplianceMetrics,
@@ -913,6 +911,8 @@ mod tests {
 
         let today = TimeRange::today();
         assert!(today.end > today.start);
+        assert_eq!(today.start.as_second().rem_euclid(86_400), 0);
+        assert_eq!(today.start.subsec_nanosecond(), 0);
     }
 
     #[tokio::test]
@@ -936,7 +936,7 @@ mod tests {
         let event = AnalyticsEvent {
             id: "test_event_1".to_string(),
             event_type: RbacEventType::PermissionCheck,
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             user_id: Some("user123".to_string()),
             role_id: Some("admin".to_string()),
             resource: Some("user_data".to_string()),

@@ -1,1 +1,3 @@
 **Breaking: `sqlx` is built without its `chrono` feature.** `AuthToken`'s `FromRow` is now written by hand and reads the two instants as `issued_at_us` and `expires_at_us` (`BIGINT` microseconds since the Unix epoch), so a query of your own that decodes an `AuthToken` must select them, and code that relied on this crate to turn on `sqlx/chrono` must turn it on itself. The PostgreSQL columns stay `TIMESTAMPTZ`: no data migration. Test: `tests/postgres_timestamps.rs`.
+
+**Breaking: the public time fields in `analytics` are `jiff::Timestamp`, not `chrono::DateTime<Utc>`.** Their serialized form is still RFC 3339. The `start`, `end` and `generated_at` strings in generated report JSON now end in `Z` instead of `+00:00`.
