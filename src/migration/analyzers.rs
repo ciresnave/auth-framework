@@ -321,11 +321,22 @@ fn parse_json_user_assignment(
         }
     }
 
-    let expiration = user_data
-        .get("expires_at")
-        .and_then(|v| v.as_str())
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&chrono::Utc));
+    // `expires_at` is optional; when given it must be RFC 3339.
+    let expiration = match user_data.get("expires_at") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .ok_or_else(|| {
+                    MigrationError::AnalysisError(format!(
+                        "User '{}': expires_at must be an RFC 3339 string",
+                        user_id
+                    ))
+                })?
+                .with_timezone(&chrono::Utc),
+        ),
+    };
 
     Ok(LegacyUserAssignment {
         user_id: user_id.to_string(),
@@ -564,6 +575,18 @@ fn detect_cycle(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parses_assignment_expiry_values() {
+        let parse = |v: serde_json::Value| {
+            super::parse_json_user_assignment("u", &serde_json::json!({ "expires_at": v }))
+        };
+        let good = parse("2030-01-01T00:00:00Z".into()).unwrap();
+        assert!(good.expiration.is_some());
+        assert!(parse(serde_json::Value::Null).unwrap().expiration.is_none());
+        assert!(parse("2030-01-01".into()).is_err());
+        assert!(parse(1893456000.into()).is_err());
+    }
+
     use super::*;
     use serde_json::json;
 

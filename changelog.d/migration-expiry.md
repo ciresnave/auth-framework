@@ -1,0 +1,1 @@
+**Breaking: role migration validates `expires_at`.** In a legacy configuration, `expires_at` may be absent or null; any other value must be an RFC 3339 string, or the analysis returns an error. A migrated time-limited assignment is granted for the time remaining on it. Check legacy files before migrating, and review the results of earlier migrations.
