@@ -330,14 +330,13 @@ fn parse_json_user_assignment(
                 .get("$__toml_private_datetime")
                 .unwrap_or(value)
                 .as_str()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .and_then(|s| s.parse::<jiff::Timestamp>().ok())
                 .ok_or_else(|| {
                     MigrationError::AnalysisError(format!(
                         "User '{}': expires_at must be an RFC 3339 string",
                         user_id
                     ))
-                })?
-                .with_timezone(&chrono::Utc),
+                })?,
         ),
     };
 

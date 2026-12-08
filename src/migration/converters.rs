@@ -17,8 +17,8 @@ pub struct ConvertedRole {
     pub permissions: Vec<String>,
     pub parent_role_id: Option<String>,
     pub metadata: HashMap<String, String>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// Converted permission data
@@ -28,7 +28,7 @@ pub struct ConvertedPermission {
     pub action: String,
     pub resource: String,
     pub conditions: HashMap<String, String>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
 }
 
 /// Converted user assignment data
@@ -36,9 +36,9 @@ pub struct ConvertedPermission {
 pub struct ConvertedUserAssignment {
     pub user_id: String,
     pub role_id: String,
-    pub assigned_at: chrono::DateTime<chrono::Utc>,
+    pub assigned_at: jiff::Timestamp,
     pub assigned_by: Option<String>,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<jiff::Timestamp>,
     pub metadata: HashMap<String, String>,
 }
 
@@ -113,7 +113,7 @@ impl RoleConverter {
 
     /// Convert legacy role to role-system v1.0 format
     pub fn convert_role(&self, legacy_role: &LegacyRole) -> Result<ConvertedRole, MigrationError> {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         let mut permissions = legacy_role.permissions.clone();
 
@@ -280,7 +280,7 @@ impl PermissionConverter {
         &self,
         legacy_permission: &LegacyPermission,
     ) -> Result<ConvertedPermission, MigrationError> {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         let action = if self.normalize_actions {
             self.normalize_action(&legacy_permission.action)
@@ -374,7 +374,7 @@ impl UserAssignmentConverter {
         legacy_assignment: &LegacyUserAssignment,
         role_mappings: &HashMap<String, String>,
     ) -> Result<Option<ConvertedUserAssignment>, MigrationError> {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         // Get the mapped role ID
         let role_id = if let Some(legacy_role_id) = &legacy_assignment.role_id {
@@ -511,7 +511,7 @@ impl LegacySystemConverter {
         legacy_assignments: &[LegacyUserAssignment],
     ) -> ConversionMetadata {
         ConversionMetadata {
-            converted_at: chrono::Utc::now(),
+            converted_at: jiff::Timestamp::now(),
             legacy_role_count: legacy_roles.len(),
             legacy_permission_count: legacy_permissions.len(),
             legacy_assignment_count: legacy_assignments.len(),
@@ -538,7 +538,7 @@ pub struct ConvertedSystem {
 /// Metadata about the conversion process
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversionMetadata {
-    pub converted_at: chrono::DateTime<chrono::Utc>,
+    pub converted_at: jiff::Timestamp,
     pub legacy_role_count: usize,
     pub legacy_permission_count: usize,
     pub legacy_assignment_count: usize,
