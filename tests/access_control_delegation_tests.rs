@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use auth_framework::access_control::*;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 const HOLDER: &str = "holder@acct";
 const B: &str = "b@acct";
@@ -131,33 +131,33 @@ fn a_delegatee_cannot_redelegate_more_than_it_got() {
 #[test]
 fn a_delegation_cannot_outlive_its_source() {
     let mut e = engine();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut r1 = req("d1", "root", HOLDER, B, "synapse:see", PM);
-    r1.expires = Some(now + Duration::hours(1));
+    r1.expires = Some(now + SignedDuration::from_hours(1));
     e.delegate_at(r1, now).unwrap();
     let mut r2 = req("d2", "d1", B, C, "synapse:see", PM);
-    r2.expires = Some(now + Duration::hours(2));
+    r2.expires = Some(now + SignedDuration::from_hours(2));
     assert_eq!(e.delegate_at(r2, now), Err(DelegationError::ExpiryWidens));
     let r3 = req("d3", "d1", B, C, "synapse:see", PM);
     assert_eq!(e.delegate_at(r3, now), Err(DelegationError::ExpiryWidens));
     let mut r4 = req("d4", "d1", B, C, "synapse:see", PM);
-    r4.expires = Some(now + Duration::minutes(30));
+    r4.expires = Some(now + SignedDuration::from_mins(30));
     assert_eq!(e.delegate_at(r4, now), Ok(()));
 }
 
 #[test]
 fn a_delegation_dies_with_its_source_grants_expiry() {
     let mut e = engine();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut r1 = req("d1", "root", HOLDER, B, "synapse:see", PM);
-    r1.expires = Some(now + Duration::hours(1));
+    r1.expires = Some(now + SignedDuration::from_hours(1));
     e.delegate_at(r1, now).unwrap();
     let mut r2 = req("d2", "d1", B, C, "synapse:see", PM);
-    r2.expires = Some(now + Duration::hours(1));
+    r2.expires = Some(now + SignedDuration::from_hours(1));
     e.delegate_at(r2, now).unwrap();
-    let at = |t: DateTime<Utc>| e.decide_at(C, "synapse:see", PM, t).is_allow();
+    let at = |t: Timestamp| e.decide_at(C, "synapse:see", PM, t).is_allow();
     assert!(at(now));
-    assert!(!at(now + Duration::hours(2)));
+    assert!(!at(now + SignedDuration::from_hours(2)));
 }
 
 #[test]
@@ -170,19 +170,19 @@ fn a_delegation_dies_with_its_source_expiry() {
         r.register("synapse:see", false);
         r
     });
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut root = Grant::new("root", HOLDER, "synapse:see", PM, Effect::Allow);
-    root.expires = Some(now + Duration::hours(1));
+    root.expires = Some(now + SignedDuration::from_hours(1));
     e.add_grant(root).unwrap();
     let mut d = req("d1", "root", HOLDER, B, "synapse:see", PM);
-    d.expires = Some(now + Duration::hours(2));
+    d.expires = Some(now + SignedDuration::from_hours(2));
     assert_eq!(e.delegate(d), Err(DelegationError::ExpiryWidens));
     let mut d = req("d1", "root", HOLDER, B, "synapse:see", PM);
-    d.expires = Some(now + Duration::hours(1));
+    d.expires = Some(now + SignedDuration::from_hours(1));
     e.delegate(d).unwrap();
     assert!(e.decide_at(B, "synapse:see", PM, now).is_allow());
     assert!(
-        !e.decide_at(B, "synapse:see", PM, now + Duration::hours(1))
+        !e.decide_at(B, "synapse:see", PM, now + SignedDuration::from_hours(1))
             .is_allow()
     );
 }

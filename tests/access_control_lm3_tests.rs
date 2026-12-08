@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A creator can be issued only the actions it already holds.
 use auth_framework::access_control::*;
-use chrono::Utc;
+use jiff::Timestamp;
 
 const OBJ: &str = "agent:new@acct";
 
@@ -22,7 +22,7 @@ fn engine() -> InMemoryEngine {
 }
 
 fn can(e: &InMemoryEngine, who: &str, action: &str) -> bool {
-    e.decide_at(who, action, OBJ, Utc::now()).is_allow()
+    e.decide_at(who, action, OBJ, Timestamp::now()).is_allow()
 }
 
 #[test]

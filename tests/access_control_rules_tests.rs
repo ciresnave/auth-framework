@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use auth_framework::access_control::*;
-use chrono::Utc;
+use jiff::Timestamp;
 
 use PrincipalKind::*;
 
@@ -33,7 +33,7 @@ fn rule(id: &str, who: &str, action: &str, object: &str, effect: Effect) -> Gran
 }
 
 fn sees(e: &InMemoryEngine, who: &str, object: &str) -> bool {
-    e.decide_at(who, "synapse:see", object, Utc::now())
+    e.decide_at(who, "synapse:see", object, Timestamp::now())
         .is_allow()
 }
 
@@ -94,12 +94,12 @@ fn an_edit_scope_covers_narrower_objects_never_wider_ones() {
         .unwrap();
     e.add_rule("alice", rule("narrow", "dave", EDIT, SUB, Effect::Allow))
         .unwrap();
-    assert!(e.can_edit_rules_about("carol", SUB, Utc::now()));
-    assert!(e.can_edit_rules_about("carol", "agent:s*@acct", Utc::now()));
-    assert!(e.can_edit_rules_about("dave", SUB, Utc::now()));
-    assert!(!e.can_edit_rules_about("dave", ALL, Utc::now()));
-    assert!(!e.can_edit_rules_about("dave", SVC, Utc::now()));
-    assert!(!e.can_edit_rules_about("carol", "agent:x@other", Utc::now()));
+    assert!(e.can_edit_rules_about("carol", SUB, Timestamp::now()));
+    assert!(e.can_edit_rules_about("carol", "agent:s*@acct", Timestamp::now()));
+    assert!(e.can_edit_rules_about("dave", SUB, Timestamp::now()));
+    assert!(!e.can_edit_rules_about("dave", ALL, Timestamp::now()));
+    assert!(!e.can_edit_rules_about("dave", SVC, Timestamp::now()));
+    assert!(!e.can_edit_rules_about("carol", "agent:x@other", Timestamp::now()));
 }
 
 #[test]
@@ -109,16 +109,16 @@ fn a_deny_on_editing_blocks_that_object_and_every_pattern_over_it() {
         .unwrap();
     e.add_rule("alice", rule("no", "carol", EDIT, SUB, Effect::Deny))
         .unwrap();
-    assert!(!e.can_edit_rules_about("carol", SUB, Utc::now()));
-    assert!(!e.can_edit_rules_about("carol", ALL, Utc::now()));
-    assert!(!e.can_edit_rules_about("carol", "agent:s*@acct", Utc::now()));
-    assert!(e.can_edit_rules_about("carol", SVC, Utc::now()));
+    assert!(!e.can_edit_rules_about("carol", SUB, Timestamp::now()));
+    assert!(!e.can_edit_rules_about("carol", ALL, Timestamp::now()));
+    assert!(!e.can_edit_rules_about("carol", "agent:s*@acct", Timestamp::now()));
+    assert!(e.can_edit_rules_about("carol", SVC, Timestamp::now()));
 }
 
 #[test]
 fn an_owner_ancestor_can_edit_rules_about_what_it_owns_but_not_itself_or_others() {
     let e = engine();
-    let now = Utc::now();
+    let now = Timestamp::now();
     assert!(e.can_edit_rules_about("bot", SUB, now));
     assert!(e.can_edit_rules_about("bot", "agent:sub2@acct", now));
     assert!(!e.can_edit_rules_about("bot", SVC, now));
@@ -265,13 +265,13 @@ fn an_inactive_editor_cannot_edit() {
     let mut e = engine();
     e.add_rule("alice", rule("wide", "carol", EDIT, ALL, Effect::Allow))
         .unwrap();
-    assert!(e.can_edit_rules_about("carol", SUB, Utc::now()));
+    assert!(e.can_edit_rules_about("carol", SUB, Timestamp::now()));
     e.principals_mut().unwrap().suspend("carol").unwrap();
-    assert!(!e.can_edit_rules_about("carol", SUB, Utc::now()));
+    assert!(!e.can_edit_rules_about("carol", SUB, Timestamp::now()));
     e.principals_mut().unwrap().suspend("bot").unwrap();
-    assert!(!e.can_edit_rules_about("bot", "agent:sub2@acct", Utc::now()));
+    assert!(!e.can_edit_rules_about("bot", "agent:sub2@acct", Timestamp::now()));
     e.principals_mut().unwrap().suspend("alice").unwrap();
-    assert!(!e.can_edit_rules_about("alice", SUB, Utc::now()));
+    assert!(!e.can_edit_rules_about("alice", SUB, Timestamp::now()));
 }
 
 #[test]
@@ -282,26 +282,26 @@ fn without_a_configured_or_registered_edit_action_only_the_holder_and_ancestors_
     let mut e = InMemoryEngine::new(a.clone()).with_account_holder("alice");
     e.add_grant(rule("g", "carol", EDIT, ALL, Effect::Allow))
         .unwrap();
-    assert!(!e.can_edit_rules_about("carol", SUB, Utc::now()));
-    assert!(e.can_edit_rules_about("alice", SUB, Utc::now()));
+    assert!(!e.can_edit_rules_about("carol", SUB, Timestamp::now()));
+    assert!(e.can_edit_rules_about("alice", SUB, Timestamp::now()));
     // configured but never registered
     let mut e = InMemoryEngine::new(ActionRegistry::new())
         .with_account_holder("alice")
         .with_edit_action(EDIT);
     e.add_grant(rule("g", "carol", EDIT, ALL, Effect::Allow))
         .unwrap();
-    assert!(!e.can_edit_rules_about("carol", SUB, Utc::now()));
+    assert!(!e.can_edit_rules_about("carol", SUB, Timestamp::now()));
 }
 
 #[test]
 fn an_expired_edit_grant_no_longer_edits() {
     let mut e = engine();
     let mut g = rule("wide", "carol", EDIT, ALL, Effect::Allow);
-    g.expires = Some(Utc::now() + chrono::Duration::minutes(5));
+    g.expires = Some(Timestamp::now() + jiff::SignedDuration::from_mins(5));
     e.add_rule("alice", g).unwrap();
-    let now = Utc::now();
+    let now = Timestamp::now();
     assert!(e.can_edit_rules_about("carol", SUB, now));
-    assert!(!e.can_edit_rules_about("carol", SUB, now + chrono::Duration::minutes(6)));
+    assert!(!e.can_edit_rules_about("carol", SUB, now + jiff::SignedDuration::from_mins(6)));
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn an_unrelated_issuer_can_still_remove_what_it_shared_and_only_that() {
         sensitive: false,
     };
     e.delegate(req("mine", "dave")).unwrap();
-    assert!(!e.can_edit_rules_about("carol", SVC, Utc::now()));
+    assert!(!e.can_edit_rules_about("carol", SVC, Timestamp::now()));
     assert_eq!(e.remove_rule("dave", "mine"), Err(RuleError::NotAuthorized));
     assert!(sees(&e, "dave", SVC));
     e.remove_rule("carol", "mine").unwrap();
@@ -403,18 +403,18 @@ fn a_deny_on_an_unrelated_object_does_not_block_a_pattern_edit() {
         rule("room", "carol", EDIT, "room:x@acct", Effect::Deny),
     )
     .unwrap();
-    assert!(e.can_edit_rules_about("carol", ALL, Utc::now()));
+    assert!(e.can_edit_rules_about("carol", ALL, Timestamp::now()));
     // Control: a deny that does overlap the pattern still blocks it.
     e.add_rule("alice", rule("no", "carol", EDIT, SUB, Effect::Deny))
         .unwrap();
-    assert!(!e.can_edit_rules_about("carol", ALL, Utc::now()));
-    assert!(!e.can_edit_rules_about("carol", "agent:s*@acct", Utc::now()));
+    assert!(!e.can_edit_rules_about("carol", ALL, Timestamp::now()));
+    assert!(!e.can_edit_rules_about("carol", "agent:s*@acct", Timestamp::now()));
 }
 
 #[test]
 fn a_rule_added_through_the_cache_is_seen_at_once() {
     let mut c = CachedAuthorizer::new(engine());
-    let t = Utc::now();
+    let t = Timestamp::now();
     assert!(
         !c.decide_at("carol", "synapse:see", SUB, Freshness::Cached, t)
             .is_allow()

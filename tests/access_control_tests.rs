@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use auth_framework::access_control::*;
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 const A: &str = "lane-a@acct";
 const PM: &str = "agent:pm@acct";
@@ -94,7 +94,7 @@ fn unregistered_action_is_denied_even_with_wildcard_grant() {
 fn expired_grant_is_ignored() {
     let mut e = engine();
     let mut g = Grant::new("x", A, "synapse:see", PM, Effect::Allow);
-    g.expires = Some(Utc::now() - Duration::seconds(1));
+    g.expires = Some(Timestamp::now() - SignedDuration::from_secs(1));
     e.add_grant(g).unwrap();
     assert!(!d(&e, "synapse:see", PM).is_allow());
 }
@@ -105,7 +105,7 @@ fn expired_deny_no_longer_blocks() {
     e.add_grant(Grant::new("a", A, "synapse:see", PM, Effect::Allow))
         .unwrap();
     let mut g = Grant::new("d", A, "synapse:see", PM, Effect::Deny);
-    g.expires = Some(Utc::now() - Duration::seconds(1));
+    g.expires = Some(Timestamp::now() - SignedDuration::from_secs(1));
     e.add_grant(g).unwrap();
     assert!(d(&e, "synapse:see", PM).is_allow());
 }

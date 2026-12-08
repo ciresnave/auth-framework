@@ -14,7 +14,7 @@
 //! can reach the engine can alter it. Do not rely on it as evidence.
 
 use super::{Effect, Grant, InMemoryEngine, object_matches, object_within};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// What happened to a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub const DIRECT_ACTOR: &str = "(direct)";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditEntry {
     /// When.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who.
     pub actor: String,
     /// What.
@@ -114,7 +114,7 @@ impl InMemoryEngine {
 
     pub(super) fn record(
         &mut self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         actor: &str,
         op: AuditOp,
         rule_id: &str,
@@ -130,7 +130,7 @@ impl InMemoryEngine {
     }
 
     /// May `actor` edit rules about `object` (a literal object or a pattern)?
-    pub fn can_edit_rules_about(&self, actor: &str, object: &str, now: DateTime<Utc>) -> bool {
+    pub fn can_edit_rules_about(&self, actor: &str, object: &str, now: Timestamp) -> bool {
         if actor == DIRECT_ACTOR {
             return false;
         }
@@ -185,7 +185,7 @@ impl InMemoryEngine {
     /// Add a rule as `actor`. Refused (and recorded) unless the actor may edit
     /// rules about the rule's object.
     pub fn add_rule(&mut self, actor: &str, rule: Grant) -> Result<(), RuleError> {
-        self.add_rule_at(actor, rule, Utc::now())
+        self.add_rule_at(actor, rule, Timestamp::now())
     }
 
     /// [`add_rule`](Self::add_rule) at a given instant.
@@ -193,7 +193,7 @@ impl InMemoryEngine {
         &mut self,
         actor: &str,
         mut rule: Grant,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), RuleError> {
         if actor == DIRECT_ACTOR {
             // The reserved name is not an editor, and a refusal recorded under
@@ -226,7 +226,7 @@ impl InMemoryEngine {
     /// Remove a rule (and everything delegated from it) as `actor`: allowed
     /// to whoever may edit rules about its object, and to the rule's issuer.
     pub fn remove_rule(&mut self, actor: &str, id: &str) -> Result<(), RuleError> {
-        self.remove_rule_at(actor, id, Utc::now())
+        self.remove_rule_at(actor, id, Timestamp::now())
     }
 
     /// [`remove_rule`](Self::remove_rule) at a given instant.
@@ -234,7 +234,7 @@ impl InMemoryEngine {
         &mut self,
         actor: &str,
         id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), RuleError> {
         if actor == DIRECT_ACTOR {
             return Err(RuleError::NotAuthorized);
