@@ -35,7 +35,7 @@ row says what blocks it. Version numbers are the PM's, so none appear here.
 | CH1 | `role-system` 1.3.0 holds `chrono` and `chrono-tz`: bump to 2.0 (jiff). Breaking: its types are re-exported from `authorization_enhanced` | **done in the 12-06 PR** (was: due 2026-12-11 (published release needed by 2027-01-08; commy waits on it)) |
 | CH2 | `tokio-cron-scheduler` 0.15.1 (and `croner`) holds `chrono`/`chrono-tz`: replace with own code, a tokio interval (the one use, `threat_intelligence.rs`, schedules "every N hours") | **done in the 12-06 PR** (was: due 2026-12-18; with CH1 this removes `chrono-tz` and the 0555 ignore) |
 | CH3a | storage layer off `chrono`: timestamps as i64/text columns, `FromRow` for `AuthToken` by hand, drop the `chrono` feature from `sqlx` (`Cargo.toml:449`) | **done on `lane/ch3-storage`** (columns stay `TIMESTAMPTZ`; microseconds at the `sqlx` boundary); goes in ONE PR with CH3b |
-| CH3b | public types `DateTime<Utc>` to `jiff::Timestamp` (BREAKING; 157 files, 729 refs at 4d5a2b61) | due 2026-12-27 |
+| CH3b | public types `DateTime<Utc>` to `jiff::Timestamp` (BREAKING; 157 files, 729 refs at 4d5a2b61) | due 2026-12-27; first slice c0ca306a (epoch-integer `now()` calls, `jiff` 1.1.0 added); 141 files, 641 lines still name `chrono` |
 | CH3c | `auth-storage-sqlite` off `chrono`; drop `deny.toml:50` ignore only when CH3d/E and persistant row 54 are also done (`cargo tree -i chrono` empty) | due 2027-01-08 |
 | CH3d | `expect-json` 1.11.0 (dev, requires chrono, no relief): replace in tests or drop | due 2027-01-08 |
 | CH3e | `bergshamra` 0.11.0 to 0.12.x: pulls `tsp-ltv` 0.7 (jiff, no chrono; 0.6.0 holds chrono). Also a dependency-currency gap | due 2026-12-13 |
