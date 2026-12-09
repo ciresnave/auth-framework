@@ -906,7 +906,7 @@ async fn revoke_refresh_family(state: &ApiState, family: &str) {
     }
 }
 
-/// Logout: end the chain `token` belongs to, whether it is the chain's current token or one
+/// Logout and revocation: end the chain `token` belongs to, whether it is the chain's current token or one
 /// already rotated out. A string this server did not issue is a no-op that stores nothing.
 pub(crate) async fn end_refresh_chain(state: &ApiState, token: &str) -> crate::errors::Result<()> {
     // The token becomes part of a storage key: bound its size.
@@ -1153,7 +1153,17 @@ async fn handle_refresh_token_grant(
     {
         Ok(true) => {}
         Ok(false) => {
-            revoke_refresh_family(&state, &family).await;
+            // End the chain the winner's marker names: a record without a chain id gave this
+            // attempt an id of its own, which no token carries.
+            let claimed = match storage.get_kv(&consumed_key).await {
+                Ok(Some(winner)) if winner != b"1" => String::from_utf8_lossy(&winner).into_owned(),
+                Ok(_) => family,
+                Err(e) => {
+                    tracing::error!("Could not read the winning chain id: {:?}", e);
+                    family
+                }
+            };
+            revoke_refresh_family(&state, &claimed).await;
             return ApiResponse::error_typed("invalid_grant", "Refresh token already consumed");
         }
         Err(e) => {
@@ -1363,7 +1373,10 @@ async fn revocation_caller_is(
 /// there), so revocation is effective for the marker's full TTL even if
 /// the delete itself fails.
 ///
-/// Only a token this server issued is acted on; anything else is a no-op that answers like
+/// A refresh token that was already rotated out ends its chain, with no client
+/// authentication (presenting it to the token endpoint does the same).
+///
+/// Otherwise only a token this server issued is acted on; anything else is a no-op that answers like
 /// success (RFC 7009 section 2.2) and stores nothing. A token issued to an OAuth client
 /// (it carries a `client_id`) is revoked only by that client (RFC 7009 section 2.1): a
 /// confidential client authenticates with HTTP Basic or `client_id` / `client_secret` in the
@@ -1412,6 +1425,15 @@ pub async fn revoke(
         }
     };
     if issued_jwt.is_none() && refresh_record.is_none() {
+        // A rotated-out refresh token still names its chain: end it, as presenting that token
+        // to the token endpoint would. Anything else stores nothing.
+        if let Err(e) = end_refresh_chain(&state, &req.token).await {
+            tracing::error!(
+                "Failed to revoke the chain of a spent refresh token: {:?}",
+                e
+            );
+            return ApiResponse::error_typed("server_error", "Failed to revoke token");
+        }
         return ApiResponse::success(serde_json::json!({
             "message": "Token revoked successfully"
         }));
