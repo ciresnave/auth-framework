@@ -227,6 +227,38 @@ fn resolve_jwt_secret_bytes(config: &AuthConfig) -> Result<Vec<u8>> {
     ))
 }
 
+/// Shared implementation of [`AuthFramework::validate_access_jwt`] (also used by the
+/// modular framework): signature and claims, not revoked.
+pub(crate) async fn validate_access_jwt_with(
+    token_manager: &TokenManager,
+    storage: &dyn AuthStorage,
+    token: &str,
+    require_session: bool,
+) -> Result<crate::tokens::JwtClaims> {
+    let claims = if require_session {
+        token_manager.validate_session_jwt_token(token)?
+    } else {
+        token_manager.validate_jwt_token(token)?
+    };
+    match storage
+        .get_kv(&format!("revoked_token:{}", claims.jti))
+        .await
+    {
+        Ok(None) => Ok(claims),
+        Ok(Some(_)) => Err(rejected("Token has been revoked")),
+        Err(e) => {
+            tracing::error!("Could not check token revocation list: {}", e);
+            Err(rejected("Unable to verify token status"))
+        }
+    }
+}
+
+fn rejected(message: &str) -> AuthError {
+    AuthError::Token(crate::errors::TokenError::Invalid {
+        message: message.to_string(),
+    })
+}
+
 impl AuthFramework {
     /// Access focused user-management operations.
     pub fn users(&self) -> UserOperations<'_> {
@@ -830,12 +862,14 @@ impl AuthFramework {
 
         // The "jwt" method authenticates a user's own session: a token issued to an OAuth client
         // is refused there.
-        let validated = if auth_method == "jwt" {
-            self.token_manager.validate_session_jwt_token(token)
-        } else {
-            self.token_manager.validate_jwt_token(token)
-        };
-        match validated {
+        match validate_access_jwt_with(
+            &self.token_manager,
+            self.storage.as_ref(),
+            token,
+            auth_method == "jwt",
+        )
+        .await
+        {
             Ok(claims) => {
                 // A token issued before the account's credentials were reset, or for a
                 // deactivated account, is refused.
@@ -1092,38 +1126,51 @@ impl AuthFramework {
     pub async fn complete_mfa(&self, challenge: MfaChallenge, mfa_code: &str) -> Result<AuthToken> {
         debug!("Completing MFA for challenge '{}'", challenge.id);
 
+        // Only the STORED challenge counts: its user decides who is signed in, and each call
+        // spends one of its limited attempts (the caller's copy is just an id).
         let stored_challenge = self
             .mfa_manager
-            .get_challenge(&challenge.id)
+            .begin_attempt(&challenge.id)
             .await?
             .ok_or(MfaError::ChallengeExpired)?;
 
-        if stored_challenge.is_expired() {
-            self.mfa_manager.remove_challenge(&challenge.id).await?;
-            return Err(MfaError::ChallengeExpired.into());
-        }
-
         if !self.verify_mfa_code(&stored_challenge, mfa_code).await? {
+            if stored_challenge.attempts >= stored_challenge.max_attempts {
+                self.mfa_manager.remove_challenge(&challenge.id).await?;
+            }
             return Err(MfaError::InvalidCode.into());
         }
 
         self.mfa_manager.remove_challenge(&challenge.id).await?;
 
+        let user_id = stored_challenge.user_id.as_str();
         let scopes = self
             .user_manager
-            .get_user_roles(&challenge.user_id)
+            .get_user_roles(user_id)
             .await
             .unwrap_or_else(|_| vec!["user".to_string()]);
 
         let token = self
-            .mint_and_store_token(&challenge.user_id, scopes, "mfa", None)
+            .mint_and_store_token(user_id, scopes, "mfa", None)
             .await?;
 
-        info!(
-            "MFA completed successfully for user '{}'",
-            challenge.user_id
-        );
+        info!("MFA completed successfully for user '{}'", user_id);
         Ok(token)
+    }
+
+    /// The user a pending MFA challenge belongs to. Reading it does not count as an attempt.
+    pub async fn mfa_challenge_owner(&self, challenge_id: &str) -> Option<String> {
+        self.mfa_manager
+            .get_challenge(challenge_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|c| c.user_id)
+    }
+
+    /// Drop a pending MFA challenge (e.g. when the account is locked).
+    pub(crate) async fn discard_mfa_challenge(&self, challenge_id: &str) {
+        let _ = self.mfa_manager.remove_challenge(challenge_id).await;
     }
 
     /// Complete MFA using a previously issued challenge ID.
@@ -1307,6 +1354,21 @@ impl AuthFramework {
 
         // Update in storage
         self.storage.update_token(&revoked_token).await?;
+
+        // Bearer-JWT validation consults the revocation list by jti, so record it there too
+        // for as long as the token could still be presented.
+        let jti = self
+            .token_manager
+            .validate_jwt_token(&token.access_token)
+            .map(|claims| claims.jti)
+            .unwrap_or_else(|_| token.token_id.clone());
+        let remaining = (token.expires_at - chrono::Utc::now())
+            .to_std()
+            .unwrap_or_default()
+            .max(Duration::from_secs(60));
+        self.storage
+            .store_kv(&format!("revoked_token:{jti}"), b"revoked", Some(remaining))
+            .await?;
 
         info!("Token revoked for user '{}'", token.user_id);
 
@@ -1495,6 +1557,15 @@ impl AuthFramework {
     /// [`TokenOperations`] facade.
     pub fn token_manager(&self) -> &TokenManager {
         &self.token_manager
+    }
+
+    /// Validate a JWT presented as an ACCESS token and return its claims.
+    ///
+    /// Verifies the signature and claims, refuses a token issued to an OAuth client, and
+    /// refuses a revoked token (`revoked_token:{jti}`, written by logout and revocation).
+    /// If the revocation list cannot be read the token is refused.
+    pub async fn validate_access_jwt(&self, token: &str) -> Result<crate::tokens::JwtClaims> {
+        validate_access_jwt_with(&self.token_manager, self.storage.as_ref(), token, true).await
     }
 
     /// Validates a username against the configured format rules.

@@ -1389,10 +1389,13 @@ pub async fn userinfo(
     }
 
     // Validate the access token
-    let claims = match state
-        .auth_framework
-        .token_manager()
-        .validate_jwt_token(&token)
+    let claims = match crate::auth::validate_access_jwt_with(
+        state.auth_framework.token_manager(),
+        state.auth_framework.storage().as_ref(),
+        &token,
+        false,
+    )
+    .await
     {
         Ok(c) => c,
         Err(_) => {
