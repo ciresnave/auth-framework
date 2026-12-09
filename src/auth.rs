@@ -228,12 +228,18 @@ fn resolve_jwt_secret_bytes(config: &AuthConfig) -> Result<Vec<u8>> {
 }
 
 /// Shared implementation of [`AuthFramework::validate_access_jwt`] (also used by the
-/// modular framework): signature and claims, not revoked.
+/// modular framework): signature and claims, not revoked, subject's account active and the
+/// token issued after the account's credentials were last reset.
+///
+/// `require_account`: the bearer paths pass `true` (the subject must be a live local account);
+/// the credential-authentication paths pass `!federated_subjects`, since a federated identity has
+/// no local record only where the deployment says so (a deactivated record is refused either way).
 pub(crate) async fn validate_access_jwt_with(
     token_manager: &TokenManager,
     storage: &dyn AuthStorage,
     token: &str,
     require_session: bool,
+    require_account: bool,
 ) -> Result<crate::tokens::JwtClaims> {
     let claims = if require_session {
         token_manager.validate_session_jwt_token(token)?
@@ -247,13 +253,21 @@ pub(crate) async fn validate_access_jwt_with(
         .get_kv(&format!("revoked_token:{}", claims.jti))
         .await
     {
-        Ok(None) => Ok(claims),
-        Ok(Some(_)) => Err(rejected("Token has been revoked")),
+        Ok(None) => {}
+        Ok(Some(_)) => return Err(rejected("Token has been revoked")),
         Err(e) => {
             tracing::error!("Could not check token revocation list: {}", e);
-            Err(rejected("Unable to verify token status"))
+            return Err(rejected("Unable to verify token status"));
         }
     }
+    crate::account_state::ensure_account_active(storage, &claims.sub, require_account).await?;
+    crate::account_state::ensure_issued_after_revocation(
+        storage,
+        &claims.sub,
+        claims.iat.saturating_mul(1000),
+    )
+    .await?;
+    Ok(claims)
 }
 
 fn rejected(message: &str) -> AuthError {
@@ -870,30 +884,11 @@ impl AuthFramework {
             self.storage.as_ref(),
             token,
             auth_method == "jwt",
+            !self.config.federated_subjects,
         )
         .await
         {
             Ok(claims) => {
-                // A token issued before the account's credentials were reset, or for a
-                // deactivated account, is refused.
-                if let Err(e) = crate::account_state::ensure_account_active(
-                    self.storage.as_ref(),
-                    &claims.sub,
-                    !self.config.federated_subjects,
-                )
-                .await
-                {
-                    return Ok(AuthResult::Failure(e.to_string()));
-                }
-                if let Err(e) = crate::account_state::ensure_issued_after_revocation(
-                    self.storage.as_ref(),
-                    &claims.sub,
-                    claims.iat.saturating_mul(1000),
-                )
-                .await
-                {
-                    return Ok(AuthResult::Failure(e.to_string()));
-                }
                 let token =
                     Self::build_validated_jwt_auth_token(token, claims, metadata, auth_method);
                 Ok(AuthResult::Success(Box::new(token)))
@@ -1568,7 +1563,14 @@ impl AuthFramework {
     /// refuses a revoked token (`revoked_token:{jti}`, written by logout and revocation).
     /// If the revocation list cannot be read the token is refused.
     pub async fn validate_access_jwt(&self, token: &str) -> Result<crate::tokens::JwtClaims> {
-        validate_access_jwt_with(&self.token_manager, self.storage.as_ref(), token, true).await
+        validate_access_jwt_with(
+            &self.token_manager,
+            self.storage.as_ref(),
+            token,
+            true,
+            true,
+        )
+        .await
     }
 
     /// Validates a username against the configured format rules.

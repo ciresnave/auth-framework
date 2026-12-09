@@ -5,6 +5,13 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc101] - 2026-12-09
+
+### Changed
+
+- Account-status check on token validation: `validate_access_jwt` and every bearer path built on it (the axum, actix-web and warp extractors and middleware, the unified validator, and the OAuth2 userinfo endpoint) now also refuse a token whose account is deactivated or has no record, and a token issued before the account's credentials were last reset. A deployment that accepts tokens for subjects with no local account record on these paths must give them a record.
+- Concurrent registrations and deletions update the `users:index` list one at a time, so no entry is dropped from the admin user listing.
+
 ## [0.5.0-rc100] - 2026-12-09
 
 ### Security
