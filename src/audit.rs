@@ -10,7 +10,6 @@ impl Default for CorrelationIdGenerator {
 }
 use crate::errors::Result;
 use async_trait::async_trait;
-use chrono::TimeZone as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::SystemTime;
@@ -967,11 +966,9 @@ impl<S: AuditStorage> AuditLogger<S> {
                     .timestamp
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| {
-                        chrono::Utc
-                            .timestamp_opt(d.as_secs() as i64, 0)
-                            .single()
-                            .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-                            .unwrap_or_else(|| "unknown-time".to_string())
+                        jiff::Timestamp::from_second(d.as_secs() as i64)
+                            .map(|t| t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+                            .unwrap_or_else(|_| "unknown-time".to_string())
                     })
                     .unwrap_or_else(|_| "unknown-time".to_string());
                 let uid = e.user_id.as_deref().unwrap_or("system");
@@ -1019,7 +1016,7 @@ impl<S: AuditStorage> AuditLogger<S> {
             password_resets_24h,
             admin_actions_24h,
             security_alerts_24h,
-            collection_timestamp: chrono::Utc::now(),
+            collection_timestamp: jiff::Timestamp::now(),
         })
     }
 
@@ -1041,7 +1038,7 @@ impl<S: AuditStorage> AuditLogger<S> {
             method = method,
             client_ip = client_ip,
             user_agent = user_agent,
-            timestamp = %chrono::Utc::now().to_rfc3339(),
+            timestamp = %jiff::Timestamp::now(),
             "Authentication event"
         );
     }
@@ -1067,7 +1064,7 @@ pub struct SecurityAuditStats {
     pub password_resets_24h: u64,
     pub admin_actions_24h: u64,
     pub security_alerts_24h: u64,
-    pub collection_timestamp: chrono::DateTime<chrono::Utc>,
+    pub collection_timestamp: jiff::Timestamp,
 }
 
 impl SecurityAuditStats {

@@ -217,8 +217,8 @@ fn build_request_context(
     }
 
     // Add time-based context
-    let current_hour = chrono::Utc::now().format("%H").to_string();
-    let hour: u32 = current_hour.parse().unwrap_or(0);
+    let now = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::now());
+    let hour = now.hour();
 
     if (9..=17).contains(&hour) {
         context.insert("time".to_string(), "business_hours".to_string());
@@ -227,8 +227,7 @@ fn build_request_context(
     }
 
     // Add day of week
-    let day_of_week = chrono::Utc::now().format("%u").to_string(); // 1-7, Monday = 1
-    let weekday: u32 = day_of_week.parse().unwrap_or(1);
+    let weekday = now.weekday().to_monday_one_offset(); // 1-7, Monday = 1
 
     if (1..=5).contains(&weekday) {
         context.insert("day_type".to_string(), "weekday".to_string());

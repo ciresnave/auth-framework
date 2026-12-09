@@ -112,7 +112,7 @@ async fn execute_migration_plan_inner(
     let config = ctx.config;
 
     let _execution_id = Uuid::new_v4().to_string();
-    let started_at = chrono::Utc::now();
+    let started_at = jiff::Timestamp::now();
 
     let mut result = MigrationResult {
         plan_id: plan.id.clone(),
@@ -203,7 +203,7 @@ async fn execute_migration_plan_inner(
 
     // Migration completed successfully
     result.status = MigrationStatus::Completed;
-    result.completed_at = Some(chrono::Utc::now());
+    result.completed_at = Some(jiff::Timestamp::now());
     result.current_phase = None;
 
     log_message(config, "Migration completed successfully");
@@ -255,7 +255,7 @@ async fn execute_dry_run(
                     role_id,
                     expiration,
                 } => {
-                    if expiration.is_some_and(|e| e <= chrono::Utc::now()) {
+                    if expiration.is_some_and(|e| e <= jiff::Timestamp::now()) {
                         record_skipped_assignment(&mut result, user_id, role_id);
                         continue;
                     }
@@ -304,7 +304,7 @@ async fn execute_dry_run(
     }
 
     result.status = MigrationStatus::Completed;
-    result.completed_at = Some(chrono::Utc::now());
+    result.completed_at = Some(jiff::Timestamp::now());
 
     log_message(config, "=== DRY RUN COMPLETED ===");
 
@@ -561,7 +561,7 @@ async fn execute_create_role(
         "description": description,
         "permissions": permissions,
         "parent_role": parent_role,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
     });
     append_manifest_record(config, &record).await?;
 
@@ -604,7 +604,7 @@ async fn execute_create_permission(
         "action": action,
         "resource": resource,
         "conditions": conditions,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
     });
     append_manifest_record(config, &record).await?;
 
@@ -625,7 +625,7 @@ fn record_skipped_assignment(result: &mut MigrationResult, user_id: &str, role_i
 async fn execute_assign_user_role(
     user_id: &str,
     role_id: &str,
-    expiration: Option<&chrono::DateTime<chrono::Utc>>,
+    expiration: Option<&jiff::Timestamp>,
     ctx: &mut ExecutionContext<'_>,
 ) -> Result<bool, MigrationError> {
     let config = ctx.config;
@@ -640,8 +640,7 @@ async fn execute_assign_user_role(
 
     // `None`: no expiry. `Some(None)`: no time remaining.
     let remaining = expiration.map(|exp| {
-        (*exp - chrono::Utc::now())
-            .to_std()
+        std::time::Duration::try_from(exp.duration_since(jiff::Timestamp::now()))
             .ok()
             .filter(|d| !d.is_zero())
     });
@@ -683,9 +682,9 @@ async fn execute_assign_user_role(
         "op": "assign_user_role",
         "user_id": user_id,
         "role_id": role_id,
-        "expiration": expiration.map(|e| e.to_rfc3339()),
+        "expiration": expiration.map(|e| e.to_string()),
         "status": if skipped { "skipped" } else { "assigned" },
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
     });
     append_manifest_record(config, &record).await?;
 
@@ -776,7 +775,7 @@ async fn execute_custom_attribute_migration(
         "op": "migrate_custom_attribute",
         "attribute_name": attribute_name,
         "conversion_logic": conversion_logic,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
     });
     append_manifest_record(config, &record).await?;
 
@@ -814,7 +813,7 @@ pub async fn rollback_migration(
     plan: &MigrationPlan,
     config: &MigrationConfig,
 ) -> Result<MigrationResult, MigrationError> {
-    let started_at = chrono::Utc::now();
+    let started_at = jiff::Timestamp::now();
 
     let mut result = MigrationResult {
         plan_id: plan.id.clone(),
@@ -859,7 +858,7 @@ pub async fn rollback_migration(
     }
 
     result.status = MigrationStatus::RolledBack;
-    result.completed_at = Some(chrono::Utc::now());
+    result.completed_at = Some(jiff::Timestamp::now());
     result.current_phase = None;
 
     log_message(config, "Migration rollback completed");
@@ -1118,7 +1117,7 @@ async fn create_full_backup(config: &MigrationConfig) -> Result<String, Migratio
 
     let backup = serde_json::json!({
         "backup_type": "full",
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "working_directory": working_dir.display().to_string(),
         "entries": entries,
     });
@@ -1149,7 +1148,7 @@ async fn create_incremental_backup(config: &MigrationConfig) -> Result<String, M
 
     let backup = serde_json::json!({
         "backup_type": "incremental",
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "working_directory": working_dir.display().to_string(),
         "entries": entries,
     });
@@ -1160,7 +1159,7 @@ async fn create_incremental_backup(config: &MigrationConfig) -> Result<String, M
 async fn create_config_backup(config: &MigrationConfig) -> Result<String, MigrationError> {
     let backup = serde_json::json!({
         "backup_type": "config",
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "migration_config": {
             "working_directory": config.working_directory.display().to_string(),
             "dry_run": config.dry_run,
@@ -1195,7 +1194,7 @@ async fn create_data_backup(config: &MigrationConfig) -> Result<String, Migratio
 
     let backup = serde_json::json!({
         "backup_type": "data",
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "working_directory": working_dir.display().to_string(),
         "entries": entries,
     });
@@ -1290,7 +1289,7 @@ mod tests {
                     parent_role: None,
                 }],
                 dependencies: vec![],
-                estimated_duration: chrono::Duration::minutes(1),
+                estimated_duration: jiff::SignedDuration::from_mins(1),
                 rollback_operations: vec![],
             }],
             role_mappings: std::collections::HashMap::new(),
@@ -1301,10 +1300,10 @@ mod tests {
             rollback_plan: super::super::RollbackPlan {
                 phases: vec![],
                 backup_locations: vec![],
-                recovery_time_objective: chrono::Duration::hours(1),
+                recovery_time_objective: jiff::SignedDuration::from_hours(1),
                 manual_steps: vec![],
             },
-            estimated_duration: chrono::Duration::minutes(30),
+            estimated_duration: jiff::SignedDuration::from_mins(30),
             risk_level: RiskLevel::Low,
             downtime_required: None,
         }
@@ -1424,7 +1423,7 @@ mod tests {
     /// Migrate one assignment with the given expiry and report whether the
     /// subject can then use the role.
     #[cfg(feature = "enhanced-rbac")]
-    async fn migrated_user_can_read(expiration: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+    async fn migrated_user_can_read(expiration: Option<jiff::Timestamp>) -> bool {
         use role_system::{Resource, Subject};
         let mut plan = create_test_plan();
         plan.phases[0].operations = vec![
@@ -1474,7 +1473,7 @@ mod tests {
         plan.phases[0].operations = vec![MigrationOperation::AssignUserRole {
             user_id: "user1".to_string(),
             role_id: "test_role".to_string(),
-            expiration: Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+            expiration: Some(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1)),
         }];
         let tmp = tempfile::tempdir().unwrap();
         let config = MigrationConfig {
@@ -1495,9 +1494,9 @@ mod tests {
     #[cfg(feature = "enhanced-rbac")]
     #[tokio::test]
     async fn test_assignment_expiry_is_applied() {
-        let hour = chrono::Duration::hours(1);
-        assert!(migrated_user_can_read(Some(chrono::Utc::now() + hour)).await);
-        assert!(!migrated_user_can_read(Some(chrono::Utc::now() - hour)).await);
+        let hour = std::time::Duration::from_secs(3600);
+        assert!(migrated_user_can_read(Some(jiff::Timestamp::now() + hour)).await);
+        assert!(!migrated_user_can_read(Some(jiff::Timestamp::now() - hour)).await);
     }
 
     #[cfg(feature = "enhanced-rbac")]

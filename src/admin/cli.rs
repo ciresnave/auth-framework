@@ -622,7 +622,7 @@ async fn handle_server_status(state: AppState) -> Result<()> {
         println!(
             "Last Config Update: {}",
             last_update
-                .format("%Y-%m-%d %H:%M:%S UTC")
+                .strftime("%Y-%m-%d %H:%M:%S UTC")
                 .to_string()
                 .dimmed()
         );
@@ -820,7 +820,7 @@ async fn handle_status(state: AppState, detailed: bool, format: &str) -> Result<
                 if let Some(last_update) = server_status.last_config_update {
                     println!(
                         "Last Config Update: {}",
-                        last_update.format("%Y-%m-%d %H:%M:%S UTC")
+                        last_update.strftime("%Y-%m-%d %H:%M:%S UTC")
                     );
                 }
             }
@@ -858,7 +858,7 @@ async fn handle_status(state: AppState, detailed: bool, format: &str) -> Result<
                 if let Some(last_update) = server_status.last_config_update {
                     println!(
                         "Last Config Update: {}",
-                        last_update.format("%Y-%m-%d %H:%M:%S UTC")
+                        last_update.strftime("%Y-%m-%d %H:%M:%S UTC")
                     );
                 }
             }
@@ -906,7 +906,7 @@ async fn handle_security_action(state: AppState, action: SecurityAction) -> Resu
                     for event in &events {
                         println!(
                             "  {} - {}: {}",
-                            event.timestamp.format("%Y-%m-%d %H:%M:%S UTC"),
+                            event.timestamp.strftime("%Y-%m-%d %H:%M:%S UTC"),
                             event.event_type.cyan(),
                             event.description,
                         );

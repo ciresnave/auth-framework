@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Delegation follows the state of the principals who issued it.
 use auth_framework::access_control::*;
-use chrono::Utc;
+use jiff::Timestamp;
 
 fn engine() -> InMemoryEngine {
     let mut a = ActionRegistry::new();
@@ -40,7 +40,7 @@ fn request(id: &str, from: &str, by: &str, to: &str) -> DelegationRequest {
 }
 
 fn sees(e: &InMemoryEngine, who: &str) -> bool {
-    e.decide_at(who, "synapse:see", "doc:1", Utc::now())
+    e.decide_at(who, "synapse:see", "doc:1", Timestamp::now())
         .is_allow()
 }
 

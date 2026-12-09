@@ -108,7 +108,7 @@ pub struct Delegation {
     pub delegator: String,
     pub delegatee: String,
     pub permissions: HashSet<Permission>,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 impl Delegation {
@@ -138,7 +138,7 @@ impl Delegation {
     }
 
     /// Set the expiration time for the delegation.
-    pub fn with_expiry(mut self, expires_at: chrono::DateTime<chrono::Utc>) -> Self {
+    pub fn with_expiry(mut self, expires_at: jiff::Timestamp) -> Self {
         self.expires_at = Some(expires_at);
         self
     }
@@ -232,7 +232,7 @@ impl PermissionChecker {
                 && delegation.permissions.iter().any(|p| p.implies(permission))
             {
                 if let Some(expiry) = delegation.expires_at
-                    && expiry < chrono::Utc::now()
+                    && expiry < jiff::Timestamp::now()
                 {
                     continue;
                 }
@@ -339,7 +339,6 @@ impl PermissionChecker {
 /// Permission and role-based access control system.
 use crate::errors::{PermissionError, Result};
 use crate::tokens::AuthToken;
-use chrono;
 use serde::{Deserialize, Serialize};
 use serde_json;
 use std::collections::{HashMap, HashSet};
@@ -404,7 +403,7 @@ pub struct UserPermissions {
     pub computed_permissions: Option<HashSet<Permission>>,
 
     /// When the permissions were last updated
-    pub last_updated: chrono::DateTime<chrono::Utc>,
+    pub last_updated: jiff::Timestamp,
 }
 
 /// Permission checker for validating access rights.
@@ -646,7 +645,7 @@ impl UserPermissions {
             direct_permissions: HashSet::new(),
             roles: HashSet::new(),
             computed_permissions: None,
-            last_updated: chrono::Utc::now(),
+            last_updated: jiff::Timestamp::now(),
         }
     }
 
@@ -654,28 +653,28 @@ impl UserPermissions {
     pub fn add_permission(&mut self, permission: Permission) {
         self.direct_permissions.insert(permission);
         self.computed_permissions = None; // Invalidate cache
-        self.last_updated = chrono::Utc::now();
+        self.last_updated = jiff::Timestamp::now();
     }
 
     /// Remove a direct permission from the user.
     pub fn remove_permission(&mut self, permission: &Permission) {
         self.direct_permissions.remove(permission);
         self.computed_permissions = None; // Invalidate cache
-        self.last_updated = chrono::Utc::now();
+        self.last_updated = jiff::Timestamp::now();
     }
 
     /// Add a role to the user.
     pub fn add_role(&mut self, role: impl Into<String>) {
         self.roles.insert(role.into());
         self.computed_permissions = None; // Invalidate cache
-        self.last_updated = chrono::Utc::now();
+        self.last_updated = jiff::Timestamp::now();
     }
 
     /// Remove a role from the user.
     pub fn remove_role(&mut self, role: &str) {
         self.roles.remove(role);
         self.computed_permissions = None; // Invalidate cache
-        self.last_updated = chrono::Utc::now();
+        self.last_updated = jiff::Timestamp::now();
     }
 
     /// Compute all permissions for the user (including role permissions).

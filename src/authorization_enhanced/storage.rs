@@ -54,7 +54,7 @@ pub struct RoleAssignment {
     pub user_id: String,
     pub role_id: String,
     pub assigned_by: Option<String>,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 /// An audit log entry for authorization events
