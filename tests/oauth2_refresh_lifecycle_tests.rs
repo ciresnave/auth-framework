@@ -168,6 +168,50 @@ mod refresh_lifecycle_tests {
         redeem(&state, &other).await.unwrap();
     }
 
+    async fn log_out(state: &ApiState, token: &str) {
+        let response = auth_framework::api::auth::logout(
+            State(state.clone()),
+            axum::http::HeaderMap::new(),
+            Json(auth_framework::api::auth::LogoutRequest {
+                refresh_token: Some(token.to_string()),
+            }),
+        )
+        .await;
+        assert!(response.success);
+    }
+
+    #[tokio::test]
+    async fn logout_ends_the_chain_of_the_token_it_is_given() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let rotated = redeem(&state, &issue(&state, &user_id).await)
+            .await
+            .unwrap();
+        let other = issue(&state, &user_id).await;
+        log_out(&state, &rotated).await;
+        assert_eq!(redeem(&state, &rotated).await, Err("invalid_grant".into()));
+        redeem(&state, &other).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn logout_ends_a_record_without_a_chain_id() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let token = issue(&state, &user_id).await;
+        log_out(&state, &token).await;
+        assert_eq!(redeem(&state, &token).await, Err("invalid_grant".into()));
+    }
+
+    #[tokio::test]
+    async fn logout_with_an_already_rotated_token_ends_its_successor() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let first = issue(&state, &user_id).await;
+        let second = redeem(&state, &first).await.unwrap();
+        log_out(&state, &first).await;
+        assert_eq!(redeem(&state, &second).await, Err("invalid_grant".into()));
+    }
+
     #[tokio::test]
     async fn an_untouched_account_keeps_refreshing() {
         let state = state().await;

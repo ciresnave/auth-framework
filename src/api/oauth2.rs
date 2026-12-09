@@ -906,6 +906,50 @@ async fn revoke_refresh_family(state: &ApiState, family: &str) {
     }
 }
 
+/// Logout: end the chain `token` belongs to, whether it is the chain's current token or one
+/// already rotated out. A string this server did not issue is a no-op that stores nothing.
+pub(crate) async fn end_refresh_chain(state: &ApiState, token: &str) -> crate::errors::Result<()> {
+    // The token becomes part of a storage key: bound its size.
+    if token.is_empty() || token.len() > 8192 {
+        return Ok(());
+    }
+    let storage = state.auth_framework.storage();
+    let refresh_key = format!("oauth2_refresh_token:{token}");
+    let record = storage.get_kv(&refresh_key).await?;
+    let family = match &record {
+        Some(data) => serde_json::from_slice::<serde_json::Value>(data)
+            .ok()
+            .and_then(|stored| stored["family_id"].as_str().map(String::from)),
+        // Rotated out: its spent marker names the chain.
+        None => storage
+            .get_kv(&format!("oauth2_refresh_consumed:{token}"))
+            .await?
+            .filter(|family| family != b"1")
+            .map(|family| String::from_utf8_lossy(&family).into_owned()),
+    };
+    if let Some(family) = family {
+        storage
+            .store_kv(
+                &revoked_family_key(&family),
+                b"logout",
+                Some(REFRESH_TOKEN_TTL + std::time::Duration::from_secs(60)),
+            )
+            .await?;
+    }
+    if record.is_some() {
+        // A record without a chain id has no family marker to rely on.
+        storage
+            .store_kv(
+                &format!("oauth2_revoked_token:{token}"),
+                b"logout",
+                Some(REFRESH_TOKEN_TTL),
+            )
+            .await?;
+        storage.delete_kv(&refresh_key).await?;
+    }
+    Ok(())
+}
+
 async fn authorize_refresh_client(
     state: &ApiState,
     stored_client: &str,
