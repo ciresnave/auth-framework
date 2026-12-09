@@ -3,7 +3,6 @@ use crate::errors::{AuthError, Result, StorageError};
 use crate::storage::{AuthStorage, SessionData};
 use crate::tokens::AuthToken;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::{Row, SqlitePool};
 use std::time::Duration;
 
@@ -480,6 +479,7 @@ impl AuthStorage for SqliteStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
     use crate::tokens::TokenMetadata;
     use std::collections::HashMap;
 
