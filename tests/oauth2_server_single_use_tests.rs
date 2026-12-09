@@ -177,3 +177,36 @@ async fn presenting_a_spent_refresh_token_ends_the_whole_chain() {
         "another chain is untouched"
     );
 }
+
+#[tokio::test]
+async fn revoking_a_spent_refresh_token_ends_the_whole_chain() {
+    let server = server().await;
+    let first = issue(&server).await;
+    let other = issue(&server).await;
+    let second = rotate(&server, &first).await.expect("first rotation");
+    let third = rotate(&server, &second).await.expect("second rotation");
+
+    server
+        .register_public_client(
+            "pub-2".to_string(),
+            vec![REDIRECT.to_string()],
+            vec!["read".to_string()],
+            vec!["refresh_token".to_string()],
+        )
+        .await
+        .unwrap();
+    assert!(
+        !server.revoke_token(&first, "pub-2").await.unwrap(),
+        "another client cannot revoke it"
+    );
+
+    assert!(server.revoke_token(&first, "pub-1").await.unwrap());
+    assert!(
+        rotate(&server, &third).await.is_none(),
+        "the newest token of the chain is refused"
+    );
+    assert!(
+        rotate(&server, &other).await.is_some(),
+        "another chain is untouched"
+    );
+}

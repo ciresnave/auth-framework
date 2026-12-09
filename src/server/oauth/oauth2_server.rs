@@ -997,8 +997,12 @@ impl OAuth2Server {
             return Err(AuthError::auth_method("oauth2", "Invalid client"));
         }
 
-        // Try to revoke as refresh token first
-        if storage.validate_refresh_token(token).await? {
+        // Try to revoke as refresh token first. A spent token still names its chain, so it is
+        // looked up whether or not it is still valid. Only its own client may revoke it.
+        if let Some(stored) = storage.get_refresh_token(token).await?
+            && stored.client_id == client_id
+        {
+            storage.revoke_refresh_chain(token);
             return storage.revoke_refresh_token(token).await;
         }
 
