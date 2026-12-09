@@ -382,6 +382,18 @@ Admin-only profile lookup for another user.
 
 Generate a pending TOTP secret plus backup codes for the authenticated user.
 
+Request:
+
+```json
+{
+  "current_password": "CurrentPassword123!"
+}
+```
+
+An account with no password sends `current_mfa_code` (the current code of its enrolled
+authenticator app) instead. With neither a password nor an authenticator, the first
+enrolment needs no body.
+
 Success response:
 
 ```json
@@ -427,6 +439,8 @@ Return whether MFA is enabled plus the number of remaining backup codes.
 ### POST /mfa/regenerate-backup-codes
 
 Replace all backup codes for the authenticated user and return the new plaintext codes once.
+
+Request: `current_password`, or `current_mfa_code` for an account with no password.
 
 ### POST /mfa/verify-backup-code
 

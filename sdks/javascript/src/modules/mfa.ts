@@ -8,15 +8,20 @@ import {
   MFAVerifyRequest,
   MFAVerifyResponse,
   DisableMFARequest,
+  MFAStepUpRequest,
   RequestOptions
 } from '../types';
 
 export class MFAModule extends BaseClient {
   /**
-   * Setup MFA for current user
+   * Setup MFA for current user. The server asks for `current_password`, or
+   * `current_mfa_code` for an account with no password.
    */
-  async setup(options?: RequestOptions): Promise<MFASetupResponse> {
-    const response = await this.post<MFASetupResponse>('/mfa/setup', undefined, options);
+  async setup(
+    request?: MFAStepUpRequest,
+    options?: RequestOptions
+  ): Promise<MFASetupResponse> {
+    const response = await this.post<MFASetupResponse>('/mfa/setup', request, options);
     return response.data;
   }
 

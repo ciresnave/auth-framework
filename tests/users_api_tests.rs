@@ -7,7 +7,7 @@ mod users_api_tests {
     use auth_framework::api::ApiState;
     use auth_framework::api::admin::{self, CreateUserRequest};
     use auth_framework::api::auth::{self as auth_handlers};
-    use auth_framework::api::mfa::{self, MfaVerifyRequest};
+    use auth_framework::api::mfa::{self, MfaStepUpRequest, MfaVerifyRequest};
     use auth_framework::api::users::{self, ChangePasswordRequest, UpdateProfileRequest};
     use auth_framework::{AuthConfig, AuthFramework};
     use axum::Json;
@@ -105,7 +105,11 @@ mod users_api_tests {
     }
 
     async fn enable_mfa(state: &ApiState, headers: HeaderMap) -> String {
-        let setup = mfa::setup_mfa(State(state.clone()), headers.clone()).await;
+        let confirm = Some(Json(MfaStepUpRequest {
+            current_password: Some("SecurePass123!".to_string()),
+            current_mfa_code: None,
+        }));
+        let setup = mfa::setup_mfa(State(state.clone()), headers.clone(), confirm).await;
         assert!(setup.success, "MFA setup should succeed");
         let setup_data = setup.data.expect("MFA setup should return secret data");
         let totp_code = current_totp(&setup_data.secret);
@@ -1006,5 +1010,102 @@ mod users_api_tests {
             .expect("Successful MFA login should return tokens");
         assert!(!login_data.access_token.is_empty());
         assert!(!login_data.refresh_token.is_empty());
+    }
+
+    // -------------------------------------------------------------------------
+    // POST /mfa/setup and /mfa/regenerate-backup-codes — identity confirmation
+    // -------------------------------------------------------------------------
+
+    fn confirm_with(password: &str) -> Option<Json<MfaStepUpRequest>> {
+        Some(Json(MfaStepUpRequest {
+            current_password: Some(password.to_string()),
+            current_mfa_code: None,
+        }))
+    }
+
+    #[tokio::test]
+    async fn test_mfa_setup_requires_the_account_password() {
+        let state = setup_api_state().await;
+        let (uid, headers) = make_auth_headers(&state, "mfa_setup_confirm").await;
+        let pending = format!("mfa_pending_secret:{uid}");
+
+        for request in [None, confirm_with("WrongPass123!")] {
+            let response = mfa::setup_mfa(State(state.clone()), headers.clone(), request).await;
+            assert!(!response.success, "setup must be refused");
+            let stored = state.auth_framework.storage().get_kv(&pending).await;
+            assert!(stored.unwrap().is_none(), "no pending secret may be stored");
+        }
+
+        let response = mfa::setup_mfa(
+            State(state.clone()),
+            headers,
+            confirm_with("SecurePass123!"),
+        )
+        .await;
+        assert!(response.success, "setup with the password should succeed");
+    }
+
+    #[tokio::test]
+    async fn test_backup_code_regeneration_requires_the_account_password() {
+        let state = setup_api_state().await;
+        let (uid, headers) = make_auth_headers(&state, "mfa_regen_confirm").await;
+        enable_mfa(&state, headers.clone()).await;
+        let key = format!("mfa_backup_codes:{uid}");
+        let before = state.auth_framework.storage().get_kv(&key).await.unwrap();
+        assert!(before.is_some(), "enrolment should store backup codes");
+
+        for request in [None, confirm_with("WrongPass123!")] {
+            let response =
+                mfa::regenerate_backup_codes(State(state.clone()), headers.clone(), request).await;
+            assert!(!response.success, "regeneration must be refused");
+            let after = state.auth_framework.storage().get_kv(&key).await.unwrap();
+            assert_eq!(after, before, "stored codes must not change");
+        }
+
+        let response = mfa::regenerate_backup_codes(
+            State(state.clone()),
+            headers,
+            confirm_with("SecurePass123!"),
+        )
+        .await;
+        assert!(
+            response.success,
+            "regeneration with the password should succeed"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_mfa_setup_for_account_with_nothing_to_confirm_with() {
+        let state = setup_api_state().await;
+        let (uid, headers) = make_auth_headers(&state, "mfa_no_password").await;
+        let storage = state.auth_framework.storage();
+        let key = format!("user:{uid}");
+        let bytes = storage.get_kv(&key).await.unwrap().expect("user record");
+        let mut record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        record.as_object_mut().unwrap().remove("password_hash");
+        storage
+            .store_kv(&key, record.to_string().as_bytes(), None)
+            .await
+            .unwrap();
+
+        // First enrolment: allowed, there is nothing to ask for.
+        let secret = {
+            let response = mfa::setup_mfa(State(state.clone()), headers.clone(), None).await;
+            assert!(response.success, "first enrolment should succeed");
+            response.data.expect("setup data").secret.to_string()
+        };
+        let verify = mfa::verify_mfa(
+            State(state.clone()),
+            headers.clone(),
+            Json(MfaVerifyRequest {
+                totp_code: current_totp(&secret),
+            }),
+        )
+        .await;
+        assert!(verify.success);
+
+        // Once an authenticator is enrolled, its code is required.
+        let again = mfa::setup_mfa(State(state.clone()), headers, None).await;
+        assert!(!again.success, "re-enrolment must require the current code");
     }
 }
