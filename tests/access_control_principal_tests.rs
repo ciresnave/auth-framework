@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use auth_framework::access_control::*;
-use chrono::Utc;
+use jiff::Timestamp;
 
 use Lifecycle::*;
 use PrincipalKind::*;
@@ -165,7 +165,7 @@ fn engine() -> InMemoryEngine {
 }
 
 fn allowed(e: &InMemoryEngine, who: &str) -> Decision {
-    e.decide_at(who, "synapse:see", "agent:pm@acct", Utc::now())
+    e.decide_at(who, "synapse:see", "agent:pm@acct", Timestamp::now())
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn without_a_registry_any_id_is_accepted() {
     e.add_grant(Grant::new("g", "anyone", "synapse:see", "x", Effect::Allow))
         .unwrap();
     assert!(
-        e.decide_at("anyone", "synapse:see", "x", Utc::now())
+        e.decide_at("anyone", "synapse:see", "x", Timestamp::now())
             .is_allow()
     );
 }
@@ -220,7 +220,7 @@ fn an_inactive_principal_answer_is_sensitive_so_it_is_never_cached() {
     let mut e = engine();
     e.principals_mut().unwrap().suspend("bot").unwrap();
     assert!(
-        e.answer_at("bot", "synapse:see", "agent:pm@acct", Utc::now())
+        e.answer_at("bot", "synapse:see", "agent:pm@acct", Timestamp::now())
             .sensitive
     );
 }
@@ -228,7 +228,7 @@ fn an_inactive_principal_answer_is_sensitive_so_it_is_never_cached() {
 #[test]
 fn invalidate_applies_a_suspension_at_once() {
     let mut c = CachedAuthorizer::new(engine());
-    let t = Utc::now();
+    let t = Timestamp::now();
     assert!(
         c.decide_at("bot", "synapse:see", "agent:pm@acct", Freshness::Cached, t)
             .is_allow()
@@ -271,7 +271,7 @@ fn a_suspension_applies_through_the_cache_without_invalidate() {
     // principals_mut moves the source generation, so a cached allow is not
     // served after the lifecycle change (no caller discipline needed).
     let mut c = CachedAuthorizer::new(engine());
-    let t = Utc::now();
+    let t = Timestamp::now();
     assert!(
         c.decide_at("bot", "synapse:see", "agent:pm@acct", Freshness::Cached, t)
             .is_allow()

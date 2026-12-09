@@ -75,7 +75,7 @@ pub struct LegacyUserAssignment {
     pub role_id: Option<String>,
     pub permissions: Vec<String>,
     pub attributes: HashMap<String, String>,
-    pub expiration: Option<chrono::DateTime<chrono::Utc>>,
+    pub expiration: Option<jiff::Timestamp>,
 }
 
 /// Legacy permission definition
@@ -181,13 +181,15 @@ pub struct MigrationPlan {
     pub rollback_plan: RollbackPlan,
 
     /// Estimated migration time
-    pub estimated_duration: chrono::Duration,
+    #[serde(with = "duration_wire")]
+    pub estimated_duration: jiff::SignedDuration,
 
     /// Risk assessment
     pub risk_level: RiskLevel,
 
     /// Required downtime (if any)
-    pub downtime_required: Option<chrono::Duration>,
+    #[serde(with = "duration_wire::option")]
+    pub downtime_required: Option<jiff::SignedDuration>,
 }
 
 /// Individual migration phase
@@ -199,7 +201,8 @@ pub struct MigrationPhase {
     pub order: u32,
     pub operations: Vec<MigrationOperation>,
     pub dependencies: Vec<String>,
-    pub estimated_duration: chrono::Duration,
+    #[serde(with = "duration_wire")]
+    pub estimated_duration: jiff::SignedDuration,
     pub rollback_operations: Vec<MigrationOperation>,
 }
 
@@ -216,7 +219,7 @@ pub enum MigrationOperation {
     AssignUserRole {
         user_id: String,
         role_id: String,
-        expiration: Option<chrono::DateTime<chrono::Utc>>,
+        expiration: Option<jiff::Timestamp>,
     },
     CreatePermission {
         permission_id: String,
@@ -279,7 +282,8 @@ pub enum ValidationType {
 pub struct RollbackPlan {
     pub phases: Vec<RollbackPhase>,
     pub backup_locations: Vec<PathBuf>,
-    pub recovery_time_objective: chrono::Duration,
+    #[serde(with = "duration_wire")]
+    pub recovery_time_objective: jiff::SignedDuration,
     pub manual_steps: Vec<String>,
 }
 
@@ -319,8 +323,8 @@ pub enum BackupType {
 pub struct MigrationResult {
     pub plan_id: String,
     pub status: MigrationStatus,
-    pub started_at: chrono::DateTime<chrono::Utc>,
-    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub started_at: jiff::Timestamp,
+    pub completed_at: Option<jiff::Timestamp>,
     pub phases_completed: Vec<String>,
     pub current_phase: Option<String>,
     pub errors: Vec<String>,
@@ -370,7 +374,8 @@ pub struct MigrationConfig {
     pub max_concurrent_operations: usize,
 
     /// Operation timeout
-    pub operation_timeout: chrono::Duration,
+    #[serde(with = "duration_wire")]
+    pub operation_timeout: jiff::SignedDuration,
 
     /// Enable dry-run mode
     pub dry_run: bool,
@@ -385,7 +390,7 @@ impl Default for MigrationConfig {
             working_directory: PathBuf::from("./.auth-framework-migration"),
             backup_directory: PathBuf::from("./.auth-framework-migration/backups"),
             max_concurrent_operations: 4,
-            operation_timeout: chrono::Duration::minutes(30),
+            operation_timeout: jiff::SignedDuration::from_mins(30),
             dry_run: false,
             verbose: false,
         }
@@ -410,7 +415,7 @@ impl MigrationConfig {
     pub fn conservative() -> Self {
         Self {
             max_concurrent_operations: 1,
-            operation_timeout: chrono::Duration::minutes(120),
+            operation_timeout: jiff::SignedDuration::from_mins(120),
             verbose: true,
             ..Default::default()
         }
@@ -420,7 +425,7 @@ impl MigrationConfig {
     pub fn aggressive() -> Self {
         Self {
             max_concurrent_operations: 16,
-            operation_timeout: chrono::Duration::minutes(60),
+            operation_timeout: jiff::SignedDuration::from_mins(60),
             ..Default::default()
         }
     }
@@ -471,7 +476,7 @@ impl MigrationConfigBuilder {
     }
 
     /// Set operation timeout.
-    pub fn timeout(mut self, timeout: chrono::Duration) -> Self {
+    pub fn timeout(mut self, timeout: jiff::SignedDuration) -> Self {
         self.config.operation_timeout = timeout;
         self
     }
@@ -644,11 +649,8 @@ impl MigrationManager {
 
         if let Some(completed) = result.completed_at {
             report.push_str(&format!("**Completed**: {}\n", completed));
-            let duration = completed - result.started_at;
-            report.push_str(&format!(
-                "**Duration**: {} minutes\n",
-                duration.num_minutes()
-            ));
+            let duration = completed.duration_since(result.started_at);
+            report.push_str(&format!("**Duration**: {} minutes\n", duration.as_mins()));
         }
 
         report.push_str("\n## Metrics\n\n");
@@ -691,8 +693,78 @@ impl MigrationManager {
     }
 }
 
+/// Serializes a duration as `[seconds, nanoseconds]`, with nanoseconds never
+/// negative, which is the form already present in saved plans.
+mod duration_wire {
+    use jiff::SignedDuration;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    const NANOS: i32 = 1_000_000_000;
+
+    fn parts(d: &SignedDuration) -> (i64, i32) {
+        let (secs, nanos) = (d.as_secs(), d.subsec_nanos());
+        if nanos < 0 {
+            (secs.saturating_sub(1), nanos + NANOS)
+        } else {
+            (secs, nanos)
+        }
+    }
+
+    fn join<E: Error>((secs, nanos): (i64, i32)) -> Result<SignedDuration, E> {
+        if !(0..NANOS).contains(&nanos) {
+            return Err(E::custom("duration nanoseconds out of range"));
+        }
+        SignedDuration::from_secs(secs)
+            .checked_add(SignedDuration::from_nanos(i64::from(nanos)))
+            .ok_or_else(|| E::custom("duration out of range"))
+    }
+
+    pub fn serialize<S: Serializer>(d: &SignedDuration, s: S) -> Result<S::Ok, S::Error> {
+        parts(d).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<SignedDuration, D::Error> {
+        join(<(i64, i32)>::deserialize(d)?)
+    }
+
+    pub mod option {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(
+            d: &Option<SignedDuration>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            d.as_ref().map(parts).serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            d: D,
+        ) -> Result<Option<SignedDuration>, D::Error> {
+            Option::<(i64, i32)>::deserialize(d)?.map(join).transpose()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_durations_keep_their_wire_form() {
+        for json in [
+            r#"{"operation_timeout":[1800,0]}"#,
+            r#"{"operation_timeout":[-1,500000000]}"#,
+        ] {
+            #[derive(Serialize, Deserialize)]
+            struct Saved {
+                #[serde(with = "super::duration_wire")]
+                operation_timeout: jiff::SignedDuration,
+            }
+            let saved: Saved = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&saved).unwrap(), json);
+        }
+        let config = serde_json::to_value(MigrationConfig::default()).unwrap();
+        assert_eq!(config["operation_timeout"], serde_json::json!([1800, 0]));
+    }
+
     use super::*;
 
     #[tokio::test]

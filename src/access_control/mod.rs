@@ -10,7 +10,7 @@ pub mod gnap;
 pub mod principal;
 pub mod rules;
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -92,7 +92,7 @@ pub struct Grant {
     /// Allow or deny.
     pub effect: Effect,
     /// The grant stops applying at this instant.
-    pub expires: Option<DateTime<Utc>>,
+    pub expires: Option<Timestamp>,
     /// Marked sensitive by its issuer: consumers check it live.
     pub sensitive: bool,
     /// The grant this one was delegated from; it dies with its source.
@@ -126,7 +126,7 @@ impl Grant {
         }
     }
 
-    fn applies(&self, principal: &str, action: &str, object: &str, now: DateTime<Utc>) -> bool {
+    fn applies(&self, principal: &str, action: &str, object: &str, now: Timestamp) -> bool {
         self.expires.is_none_or(|e| now < e)
             && (self.principal == "*" || self.principal == principal)
             && (self.action == "*" || self.action == action)
@@ -262,7 +262,7 @@ pub struct DelegationRequest {
     pub object: String,
     /// Expiry; must not be later than the source's, and is required if the
     /// source expires.
-    pub expires: Option<DateTime<Utc>>,
+    pub expires: Option<Timestamp>,
     /// Mark the new grant sensitive (it inherits the source's mark regardless).
     pub sensitive: bool,
 }
@@ -368,17 +368,29 @@ impl InMemoryEngine {
     pub fn add_grant(&mut self, grant: Grant) -> Result<(), DelegationError> {
         let id = grant.id.clone();
         if grant.parent.is_some() || grant.depth != 0 {
-            self.record(Utc::now(), DIRECT_ACTOR, AuditOp::Refused, &id, Vec::new());
+            self.record(
+                Timestamp::now(),
+                DIRECT_ACTOR,
+                AuditOp::Refused,
+                &id,
+                Vec::new(),
+            );
             return Err(DelegationError::NotRootGrant);
         }
         if self.find(&grant.id).is_some() {
-            self.record(Utc::now(), DIRECT_ACTOR, AuditOp::Refused, &id, Vec::new());
+            self.record(
+                Timestamp::now(),
+                DIRECT_ACTOR,
+                AuditOp::Refused,
+                &id,
+                Vec::new(),
+            );
             return Err(DelegationError::DuplicateId);
         }
         self.generation += 1;
         self.grants.push(grant);
         self.record(
-            Utc::now(),
+            Timestamp::now(),
             DIRECT_ACTOR,
             AuditOp::GrantAdded,
             &id,
@@ -398,7 +410,13 @@ impl InMemoryEngine {
         }
         let chain = self.chain_of(id);
         self.remove_grant_unrecorded(id);
-        self.record(Utc::now(), DIRECT_ACTOR, AuditOp::GrantRemoved, id, chain);
+        self.record(
+            Timestamp::now(),
+            DIRECT_ACTOR,
+            AuditOp::GrantRemoved,
+            id,
+            chain,
+        );
     }
 
     /// [`remove_grant`](Self::remove_grant) without an audit entry, for callers
@@ -431,7 +449,7 @@ impl InMemoryEngine {
     /// A grant is alive if it and every ancestor exists and is unexpired, and,
     /// when a principal registry is attached, every delegation in the chain was
     /// issued by a principal that is still active.
-    fn chain_alive(&self, g: &Grant, now: DateTime<Utc>) -> bool {
+    fn chain_alive(&self, g: &Grant, now: Timestamp) -> bool {
         let mut cur = g;
         for _ in 0..=self.grants.len() {
             if cur.expires.is_some_and(|e| now >= e) {
@@ -455,7 +473,7 @@ impl InMemoryEngine {
     }
 
     /// The earliest expiry along a grant's chain (itself and every ancestor).
-    fn chain_expiry(&self, g: &Grant) -> Option<DateTime<Utc>> {
+    fn chain_expiry(&self, g: &Grant) -> Option<Timestamp> {
         let mut earliest = g.expires;
         let mut cur = g;
         for _ in 0..=self.grants.len() {
@@ -474,7 +492,7 @@ impl InMemoryEngine {
     /// Share a subset of a grant the delegator holds. Checked at issue (here)
     /// and at every use (`decide_at` requires the whole chain to be alive).
     pub fn delegate(&mut self, req: DelegationRequest) -> Result<(), DelegationError> {
-        self.delegate_at(req, Utc::now())
+        self.delegate_at(req, Timestamp::now())
     }
 
     /// [`delegate`](Self::delegate) at a given instant. A refusal is recorded
@@ -483,7 +501,7 @@ impl InMemoryEngine {
     pub fn delegate_at(
         &mut self,
         req: DelegationRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DelegationError> {
         if req.delegator == DIRECT_ACTOR {
             // Not a principal, and a record under it would read as a direct call.
@@ -505,7 +523,7 @@ impl InMemoryEngine {
     fn try_delegate_at(
         &mut self,
         req: DelegationRequest,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DelegationError> {
         if self.find(&req.id).is_some() {
             return Err(DelegationError::DuplicateId);
@@ -594,7 +612,7 @@ impl InMemoryEngine {
         if creator == DIRECT_ACTOR {
             return Err(DelegationError::DelegatorInactive);
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         if actions.iter().any(|a| !self.registry.is_registered(a)) {
             self.record(now, creator, AuditOp::Refused, object, Vec::new());
             return Err(DelegationError::UnregisteredAction);
@@ -641,7 +659,7 @@ impl InMemoryEngine {
         principal: &str,
         action: &str,
         object: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Decision {
         self.answer_at(principal, action, object, now).decision
     }
@@ -649,13 +667,7 @@ impl InMemoryEngine {
     /// Decide and also say whether the answer is sensitive (action registered
     /// sensitive, object on the sensitive list, or any grant that applied is
     /// marked sensitive).
-    pub fn answer_at(
-        &self,
-        principal: &str,
-        action: &str,
-        object: &str,
-        now: DateTime<Utc>,
-    ) -> Answer {
+    pub fn answer_at(&self, principal: &str, action: &str, object: &str, now: Timestamp) -> Answer {
         if !self.registry.is_registered(action) {
             return Answer {
                 decision: Decision::Deny {
@@ -691,7 +703,7 @@ impl InMemoryEngine {
                 valid_until: None,
             };
         }
-        let mut valid_until: Option<DateTime<Utc>> = None;
+        let mut valid_until: Option<Timestamp> = None;
         let mut allow: Option<&Grant> = None;
         let mut deny: Option<&Grant> = None;
         for g in self
@@ -734,7 +746,7 @@ impl InMemoryEngine {
 
 impl Authorizer for InMemoryEngine {
     fn decide(&self, principal: &str, action: &str, object: &str, _f: Freshness) -> Decision {
-        self.decide_at(principal, action, object, Utc::now())
+        self.decide_at(principal, action, object, Timestamp::now())
     }
 }
 
@@ -748,7 +760,7 @@ pub struct Answer {
     /// The instant the answer stops being true by the passage of time alone
     /// (the earliest expiry of any grant, or ancestor of one, that took part).
     /// A cache must not reuse the answer at or after it. `None`: no expiry.
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<Timestamp>,
 }
 
 /// The source could not be reached.
@@ -764,7 +776,7 @@ pub trait Source {
         principal: &str,
         action: &str,
         object: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Answer, SourceUnavailable>;
 
     /// A number that changes whenever anything that can change an answer
@@ -790,14 +802,14 @@ impl Source for InMemoryEngine {
         principal: &str,
         action: &str,
         object: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Answer, SourceUnavailable> {
         Ok(self.answer_at(principal, action, object, now))
     }
 }
 
 /// The longest a cached decision may be reused.
-pub const MAX_CACHE_TTL: Duration = Duration::seconds(60);
+pub const MAX_CACHE_TTL: SignedDuration = SignedDuration::from_secs(60);
 
 type CacheKey = (String, String, String);
 
@@ -805,16 +817,16 @@ type CacheKey = (String, String, String);
 /// at, and the instant it stops being true on its own (a grant's expiry).
 struct CacheEntry {
     decision: Decision,
-    at: DateTime<Utc>,
+    at: Timestamp,
     generation: u64,
-    valid_until: Option<DateTime<Utc>>,
+    valid_until: Option<Timestamp>,
 }
 
 /// Caches decisions from a [`Source`] for at most 60 s, never caches
 /// sensitive answers, and fails closed when the source is unreachable.
 pub struct CachedAuthorizer<S: Source> {
     source: S,
-    ttl: Duration,
+    ttl: SignedDuration,
     cache: Mutex<HashMap<CacheKey, CacheEntry>>,
 }
 
@@ -829,8 +841,8 @@ impl<S: Source> CachedAuthorizer<S> {
     }
 
     /// Use a shorter lifetime; anything above 60 s is clamped to 60 s.
-    pub fn with_ttl(mut self, ttl: Duration) -> Self {
-        self.ttl = ttl.min(MAX_CACHE_TTL).max(Duration::zero());
+    pub fn with_ttl(mut self, ttl: SignedDuration) -> Self {
+        self.ttl = ttl.min(MAX_CACHE_TTL).max(SignedDuration::ZERO);
         self
     }
 
@@ -860,7 +872,7 @@ impl<S: Source> CachedAuthorizer<S> {
         action: &str,
         object: &str,
         freshness: Freshness,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Decision {
         let key = (
             principal.to_string(),
@@ -874,7 +886,7 @@ impl<S: Source> CachedAuthorizer<S> {
             && let Some(e) = self.lock().get(&key)
             && e.generation == generation
             && now >= e.at
-            && now - e.at < self.ttl
+            && now.duration_since(e.at) < self.ttl
             && e.valid_until.is_none_or(|v| now < v)
         {
             return e.decision.clone();
@@ -916,6 +928,6 @@ impl<S: Source> CachedAuthorizer<S> {
 
 impl<S: Source> Authorizer for CachedAuthorizer<S> {
     fn decide(&self, principal: &str, action: &str, object: &str, f: Freshness) -> Decision {
-        self.decide_at(principal, action, object, f, Utc::now())
+        self.decide_at(principal, action, object, f, Timestamp::now())
     }
 }

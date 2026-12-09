@@ -399,7 +399,7 @@ fn validate_rollback_plan(
     }
 
     // Validate RTO is reasonable
-    if plan.rollback_plan.recovery_time_objective > chrono::Duration::hours(24) {
+    if plan.rollback_plan.recovery_time_objective > jiff::SignedDuration::from_hours(24) {
         warnings.push("Recovery Time Objective exceeds 24 hours".to_string());
     }
 
@@ -545,8 +545,7 @@ fn check_duration_estimates(plan: &MigrationPlan, warnings: &mut Vec<String>) {
         .map(|phase| phase.operations.len())
         .sum::<usize>();
 
-    let avg_time_per_operation =
-        plan.estimated_duration.num_minutes() as f64 / total_operations as f64;
+    let avg_time_per_operation = plan.estimated_duration.as_mins() as f64 / total_operations as f64;
 
     if avg_time_per_operation < 1.0 {
         warnings.push(
@@ -562,7 +561,7 @@ fn check_duration_estimates(plan: &MigrationPlan, warnings: &mut Vec<String>) {
 
     // Check for unrealistic downtime
     if let Some(downtime) = plan.downtime_required
-        && downtime > chrono::Duration::hours(8)
+        && downtime > jiff::SignedDuration::from_hours(8)
     {
         warnings.push("Required downtime exceeds 8 hours - consider gradual migration".to_string());
     }
@@ -631,7 +630,7 @@ mod tests {
                         backup_type: BackupType::Full,
                     }],
                     dependencies: vec![],
-                    estimated_duration: chrono::Duration::minutes(30),
+                    estimated_duration: jiff::SignedDuration::from_mins(30),
                     rollback_operations: vec![],
                 },
                 MigrationPhase {
@@ -641,7 +640,7 @@ mod tests {
                     order: 2,
                     operations: vec![],
                     dependencies: vec!["phase1".to_string()],
-                    estimated_duration: chrono::Duration::minutes(30),
+                    estimated_duration: jiff::SignedDuration::from_mins(30),
                     rollback_operations: vec![],
                 },
             ],
@@ -666,10 +665,10 @@ mod tests {
                     },
                 ],
                 backup_locations: vec![std::path::PathBuf::from("./backup")],
-                recovery_time_objective: chrono::Duration::hours(2),
+                recovery_time_objective: jiff::SignedDuration::from_hours(2),
                 manual_steps: vec![],
             },
-            estimated_duration: chrono::Duration::hours(1),
+            estimated_duration: jiff::SignedDuration::from_hours(1),
             risk_level: super::super::RiskLevel::Low,
             downtime_required: None,
         }
@@ -699,7 +698,7 @@ mod tests {
             order: 0,
             operations: vec![],
             dependencies: vec!["phase2".to_string()], // phase0 depends on phase2 (creates cycle: phase0 -> phase2 -> phase1 -> phase0)
-            estimated_duration: chrono::Duration::minutes(30),
+            estimated_duration: jiff::SignedDuration::from_mins(30),
             rollback_operations: vec![],
         });
 
@@ -728,7 +727,7 @@ mod tests {
                 order: 1,
                 operations: vec![],
                 dependencies: vec!["b".to_string()],
-                estimated_duration: chrono::Duration::minutes(1),
+                estimated_duration: jiff::SignedDuration::from_mins(1),
                 rollback_operations: vec![],
             },
             super::super::MigrationPhase {
@@ -738,7 +737,7 @@ mod tests {
                 order: 2,
                 operations: vec![],
                 dependencies: vec!["a".to_string()],
-                estimated_duration: chrono::Duration::minutes(1),
+                estimated_duration: jiff::SignedDuration::from_mins(1),
                 rollback_operations: vec![],
             },
         ];

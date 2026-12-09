@@ -236,7 +236,7 @@ where
                 action = action,
                 resource_type = resource_type,
                 permission_granted = result.is_ok() && *result.as_ref().unwrap_or(&false),
-                timestamp = chrono::Utc::now().to_rfc3339(),
+                timestamp = jiff::Timestamp::now().to_string(),
                 "Permission check performed"
             );
         }
