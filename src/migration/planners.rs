@@ -35,10 +35,10 @@ pub async fn generate_migration_plan(
         rollback_plan: RollbackPlan {
             phases: Vec::new(),
             backup_locations: Vec::new(),
-            recovery_time_objective: chrono::Duration::hours(4),
+            recovery_time_objective: jiff::SignedDuration::from_hours(4),
             manual_steps: Vec::new(),
         },
-        estimated_duration: chrono::Duration::hours(1),
+        estimated_duration: jiff::SignedDuration::from_hours(1),
         risk_level: assess_risk_level(analysis),
         downtime_required: None,
     };
@@ -92,7 +92,7 @@ async fn generate_direct_mapping_plan(
             },
         ],
         dependencies: Vec::new(),
-        estimated_duration: chrono::Duration::minutes(30),
+        estimated_duration: jiff::SignedDuration::from_mins(30),
         rollback_operations: Vec::new(),
     };
 
@@ -119,7 +119,7 @@ async fn generate_direct_mapping_plan(
         order: 2,
         operations: role_operations,
         dependencies: vec!["backup".to_string()],
-        estimated_duration: chrono::Duration::minutes(analysis.role_count as i64 * 2),
+        estimated_duration: jiff::SignedDuration::from_mins(analysis.role_count as i64 * 2),
         rollback_operations: Vec::new(),
     };
 
@@ -145,7 +145,7 @@ async fn generate_direct_mapping_plan(
         order: 3,
         operations: permission_operations,
         dependencies: vec!["create_roles".to_string()],
-        estimated_duration: chrono::Duration::minutes(analysis.permission_count as i64),
+        estimated_duration: jiff::SignedDuration::from_mins(analysis.permission_count as i64),
         rollback_operations: Vec::new(),
     };
 
@@ -178,7 +178,7 @@ async fn generate_direct_mapping_plan(
         order: 4,
         operations: user_operations,
         dependencies: vec!["create_permissions".to_string()],
-        estimated_duration: chrono::Duration::minutes(analysis.user_assignment_count as i64),
+        estimated_duration: jiff::SignedDuration::from_mins(analysis.user_assignment_count as i64),
         rollback_operations: Vec::new(),
     };
 
@@ -193,7 +193,7 @@ async fn generate_direct_mapping_plan(
             parameters: HashMap::new(),
         }],
         dependencies: vec!["migrate_users".to_string()],
-        estimated_duration: chrono::Duration::minutes(15),
+        estimated_duration: jiff::SignedDuration::from_mins(15),
         rollback_operations: Vec::new(),
     };
 
@@ -204,7 +204,7 @@ async fn generate_direct_mapping_plan(
         users_phase,
         validation_phase,
     ];
-    plan.downtime_required = Some(chrono::Duration::minutes(10));
+    plan.downtime_required = Some(jiff::SignedDuration::from_mins(10));
 
     Ok(())
 }
@@ -225,7 +225,7 @@ async fn generate_gradual_migration_plan(
             backup_type: BackupType::Full,
         }],
         dependencies: Vec::new(),
-        estimated_duration: chrono::Duration::hours(1),
+        estimated_duration: jiff::SignedDuration::from_hours(1),
         rollback_operations: Vec::new(),
     };
 
@@ -256,7 +256,7 @@ async fn generate_gradual_migration_plan(
         order: 2,
         operations: critical_role_operations,
         dependencies: vec!["setup_parallel".to_string()],
-        estimated_duration: chrono::Duration::minutes(critical_roles.len() as i64 * 5),
+        estimated_duration: jiff::SignedDuration::from_mins(critical_roles.len() as i64 * 5),
         rollback_operations: Vec::new(),
     };
 
@@ -302,7 +302,7 @@ async fn generate_gradual_migration_plan(
             } else {
                 vec![format!("migrate_batch_{}", batch_idx)]
             },
-            estimated_duration: chrono::Duration::minutes(batch.len() as i64 * 3),
+            estimated_duration: jiff::SignedDuration::from_mins(batch.len() as i64 * 3),
             rollback_operations: Vec::new(),
         };
 
@@ -335,7 +335,7 @@ async fn generate_gradual_migration_plan(
             order: 100 + batch_idx as u32,
             operations: user_operations,
             dependencies: vec![format!("migrate_batch_{}", batch_phases.len())],
-            estimated_duration: chrono::Duration::minutes(batch.len() as i64 * 2),
+            estimated_duration: jiff::SignedDuration::from_mins(batch.len() as i64 * 2),
             rollback_operations: Vec::new(),
         };
 
@@ -369,7 +369,7 @@ async fn generate_rebuild_plan(
             backup_type: BackupType::Full,
         }],
         dependencies: Vec::new(),
-        estimated_duration: chrono::Duration::hours(2),
+        estimated_duration: jiff::SignedDuration::from_hours(2),
         rollback_operations: Vec::new(),
     };
 
@@ -396,7 +396,7 @@ async fn generate_rebuild_plan(
         order: 2,
         operations: role_operations,
         dependencies: vec!["analyze_and_design".to_string()],
-        estimated_duration: chrono::Duration::minutes(consolidated_roles.len() as i64 * 3),
+        estimated_duration: jiff::SignedDuration::from_mins(consolidated_roles.len() as i64 * 3),
         rollback_operations: Vec::new(),
     };
 
@@ -429,12 +429,12 @@ async fn generate_rebuild_plan(
         order: 3,
         operations: user_operations,
         dependencies: vec!["create_consolidated_roles".to_string()],
-        estimated_duration: chrono::Duration::minutes(analysis.user_assignment_count as i64),
+        estimated_duration: jiff::SignedDuration::from_mins(analysis.user_assignment_count as i64),
         rollback_operations: Vec::new(),
     };
 
     plan.phases = vec![analysis_phase, roles_phase, users_phase];
-    plan.downtime_required = Some(chrono::Duration::hours(1));
+    plan.downtime_required = Some(jiff::SignedDuration::from_hours(1));
 
     Ok(())
 }
@@ -456,12 +456,12 @@ async fn generate_custom_plan(
             backup_type: BackupType::Full,
         }],
         dependencies: Vec::new(),
-        estimated_duration: chrono::Duration::hours(4),
+        estimated_duration: jiff::SignedDuration::from_hours(4),
         rollback_operations: Vec::new(),
     };
 
     plan.phases = vec![template_phase];
-    plan.downtime_required = Some(chrono::Duration::hours(2));
+    plan.downtime_required = Some(jiff::SignedDuration::from_hours(2));
 
     // Add note that this requires manual customization
     plan.user_migrations.push(UserMigration {
@@ -684,7 +684,7 @@ fn generate_rollback_plan(plan: &mut MigrationPlan, _analysis: &LegacySystemAnal
             std::path::PathBuf::from("./backups/pre_migration"),
             std::path::PathBuf::from("./backups/incremental"),
         ],
-        recovery_time_objective: chrono::Duration::hours(2),
+        recovery_time_objective: jiff::SignedDuration::from_hours(2),
         manual_steps: vec![
             "Verify system state after rollback".to_string(),
             "Check user access and permissions".to_string(),
@@ -709,7 +709,7 @@ fn estimate_migration_duration(plan: &mut MigrationPlan) {
         .phases
         .iter()
         .map(|phase| phase.estimated_duration)
-        .fold(chrono::Duration::zero(), |acc, duration| acc + duration);
+        .fold(jiff::SignedDuration::ZERO, |acc, duration| acc + duration);
 
     // Add 20% buffer for unexpected issues
     plan.estimated_duration = total_duration + (total_duration / 5);

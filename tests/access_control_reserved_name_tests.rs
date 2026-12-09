@@ -2,7 +2,7 @@
 //! The audit trail's name for direct engine calls, `(direct)`, cannot be taken
 //! by a principal or used as the actor of a rule edit, delegation or creation.
 use auth_framework::access_control::*;
-use chrono::Utc;
+use jiff::Timestamp;
 
 use PrincipalKind::*;
 
@@ -93,7 +93,7 @@ fn the_reserved_name_cannot_add_or_remove_a_rule() {
     rule.issuer = Some(DIRECT_ACTOR.into());
     e.add_grant(rule).unwrap();
     assert_eq!(
-        e.remove_rule_at(DIRECT_ACTOR, "r", Utc::now()),
+        e.remove_rule_at(DIRECT_ACTOR, "r", Timestamp::now()),
         Err(RuleError::NotAuthorized)
     );
     assert!(e.grant("r").is_some());

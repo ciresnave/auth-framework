@@ -4,7 +4,7 @@
 mod tests {
 
     use crate::permissions::{AbacPolicy, AbacRule, Delegation, Permission, PermissionChecker};
-    use chrono::Utc;
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
 
@@ -50,7 +50,7 @@ mod tests {
             delegator: "admin".to_string(),
             delegatee: "user1".to_string(),
             permissions: HashSet::from([read_permission.clone()]),
-            expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
+            expires_at: Some(Timestamp::now() + SignedDuration::from_hours(1)),
         }];
         assert!(checker.check_delegation("user1", &read_permission, &delegations));
     }
@@ -63,8 +63,20 @@ mod tests {
             delegator: "admin".to_string(),
             delegatee: "user1".to_string(),
             permissions: HashSet::from([read_permission.clone()]),
-            expires_at: Some(Utc::now() - chrono::Duration::hours(1)),
+            expires_at: Some(Timestamp::now() - SignedDuration::from_hours(1)),
         }];
         assert!(!checker.check_delegation("user1", &read_permission, &delegations));
+    }
+
+    #[test]
+    fn user_permissions_saved_with_an_offset_still_load() {
+        let saved = json!({
+            "user_id": "u", "direct_permissions": [], "roles": [],
+            "computed_permissions": null,
+            "last_updated": "2026-01-02T03:04:05.123456789+00:00",
+        });
+        let loaded: crate::permissions::UserPermissions = serde_json::from_value(saved).unwrap();
+        let expected: Timestamp = "2026-01-02T03:04:05.123456789Z".parse().unwrap();
+        assert_eq!(loaded.last_updated, expected);
     }
 }

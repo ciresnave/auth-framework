@@ -6,7 +6,7 @@
 
 use crate::tokens::AuthToken;
 use axum::extract::Request;
-use chrono::{DateTime, Datelike, Timelike, Utc, Weekday};
+use jiff::{Timestamp, civil::Weekday, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -26,7 +26,7 @@ pub struct AuthorizationContext {
     pub user_agent: Option<String>,
 
     /// Time-based context
-    pub request_time: DateTime<Utc>,
+    pub request_time: Timestamp,
     pub time_of_day: TimeOfDay,
     pub day_type: DayType,
 
@@ -120,7 +120,7 @@ pub enum SecurityLevel {
 /// Enhanced context builder for authorization decisions
 pub struct ContextBuilder {
     /// Known holiday dates (could be loaded from config)
-    holidays: Vec<chrono::NaiveDate>,
+    holidays: Vec<jiff::civil::Date>,
     /// Business hours configuration
     business_start: u8,
     business_end: u8,
@@ -177,14 +177,14 @@ impl ContextBuilder {
     }
 
     /// Add holiday dates
-    pub fn with_holidays(mut self, holidays: Vec<chrono::NaiveDate>) -> Self {
+    pub fn with_holidays(mut self, holidays: Vec<jiff::civil::Date>) -> Self {
         self.holidays = holidays;
         self
     }
 
     /// Build authorization context from request and auth token
     pub fn build_context(&self, request: &Request, auth_token: &AuthToken) -> AuthorizationContext {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let ip_address = self.extract_ip_address(request);
         let user_agent = self.extract_user_agent(request);
 
@@ -244,11 +244,18 @@ impl ContextBuilder {
         );
         map.insert(
             "request_hour".to_string(),
-            context.request_time.hour().to_string(),
+            TimeZone::UTC
+                .to_datetime(context.request_time)
+                .hour()
+                .to_string(),
         );
         map.insert(
             "request_weekday".to_string(),
-            context.request_time.weekday().to_string(),
+            // The three-letter English name (`Mon`), which policy conditions match on.
+            TimeZone::UTC
+                .to_datetime(context.request_time)
+                .strftime("%a")
+                .to_string(),
         );
 
         // Device and connection
@@ -302,8 +309,9 @@ impl ContextBuilder {
     }
 
     /// Classify time of day based on business hours and holidays
-    fn classify_time_of_day(&self, now: DateTime<Utc>) -> TimeOfDay {
-        let date = now.date_naive();
+    fn classify_time_of_day(&self, now: Timestamp) -> TimeOfDay {
+        let now = TimeZone::UTC.to_datetime(now);
+        let date = now.date();
 
         // Check if it's a holiday
         if self.holidays.contains(&date) {
@@ -312,7 +320,7 @@ impl ContextBuilder {
 
         // Check if it's weekend
         match now.weekday() {
-            Weekday::Sat | Weekday::Sun => return TimeOfDay::Weekend,
+            Weekday::Saturday | Weekday::Sunday => return TimeOfDay::Weekend,
             _ => {}
         }
 
@@ -326,14 +334,15 @@ impl ContextBuilder {
     }
 
     /// Classify day type
-    fn classify_day_type(&self, now: DateTime<Utc>) -> DayType {
-        let date = now.date_naive();
+    fn classify_day_type(&self, now: Timestamp) -> DayType {
+        let now = TimeZone::UTC.to_datetime(now);
+        let date = now.date();
 
         if self.holidays.contains(&date) {
             DayType::Holiday
         } else {
             match now.weekday() {
-                Weekday::Sat | Weekday::Sun => DayType::Weekend,
+                Weekday::Saturday | Weekday::Sunday => DayType::Weekend,
                 _ => DayType::Weekday,
             }
         }
@@ -453,7 +462,7 @@ impl ContextBuilder {
         }
 
         // Risk from time
-        let now = Utc::now();
+        let now = Timestamp::now();
         match self.classify_time_of_day(now) {
             TimeOfDay::AfterHours => risk_score += 10,
             TimeOfDay::Weekend => risk_score += 5,
@@ -509,10 +518,10 @@ impl ContextBuilder {
         context.risk_score = std::cmp::max(current_risk, 1); // Ensure minimum risk
 
         // Add time-based enrichment
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         context
             .custom_attributes
-            .insert("enriched_timestamp".to_string(), now.to_rfc3339());
+            .insert("enriched_timestamp".to_string(), now.to_string());
 
         // Add security level enhancement
         context.custom_attributes.insert(
@@ -696,7 +705,7 @@ mod tests {
     fn test_context_builder_creation() {
         let builder = ContextBuilder::new()
             .with_business_hours(8, 18)
-            .with_holidays(vec![chrono::NaiveDate::from_ymd_opt(2024, 12, 25).unwrap()]);
+            .with_holidays(vec![jiff::civil::date(2024, 12, 25)]);
 
         assert_eq!(builder.business_start, 8);
         assert_eq!(builder.business_end, 18);
@@ -707,27 +716,30 @@ mod tests {
     fn test_time_classification() {
         let builder = ContextBuilder::new();
 
-        // Business hours
-        let business_time = chrono::Utc::now()
-            .with_hour(14)
-            .unwrap()
-            .with_minute(0)
-            .unwrap();
+        let at = |text: &str| builder.classify_time_of_day(text.parse().unwrap());
 
-        match business_time.weekday() {
-            Weekday::Sat | Weekday::Sun => {
-                assert!(matches!(
-                    builder.classify_time_of_day(business_time),
-                    TimeOfDay::Weekend
-                ));
-            }
-            _ => {
-                assert!(matches!(
-                    builder.classify_time_of_day(business_time),
-                    TimeOfDay::BusinessHours
-                ));
-            }
-        }
+        // 2026-12-07 is a Monday and 2026-12-05 a Saturday; hours are read in UTC.
+        assert!(matches!(
+            at("2026-12-07T14:00:00Z"),
+            TimeOfDay::BusinessHours
+        ));
+        assert!(matches!(at("2026-12-07T08:59:59Z"), TimeOfDay::AfterHours));
+        assert!(matches!(
+            at("2026-12-07T14:00:00-07:00"),
+            TimeOfDay::AfterHours
+        ));
+        assert!(matches!(at("2026-12-05T14:00:00Z"), TimeOfDay::Weekend));
+
+        let holiday = ContextBuilder::new().with_holidays(vec![jiff::civil::date(2026, 12, 7)]);
+        let monday = "2026-12-07T14:00:00Z".parse().unwrap();
+        assert!(matches!(
+            holiday.classify_time_of_day(monday),
+            TimeOfDay::Holiday
+        ));
+        assert!(matches!(
+            holiday.classify_day_type(monday),
+            DayType::Holiday
+        ));
     }
 
     #[test]

@@ -65,7 +65,7 @@ fn authorization_context_debug_hides_custom_attribute_values() {
         path: "/".to_string(),
         ip_address: None,
         user_agent: None,
-        request_time: chrono::Utc::now(),
+        request_time: jiff::Timestamp::now(),
         time_of_day: TimeOfDay::BusinessHours,
         day_type: DayType::Weekday,
         device_type: DeviceType::Unknown,

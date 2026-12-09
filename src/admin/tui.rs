@@ -242,7 +242,7 @@ impl TuiApp {
             self.security_events = security_events
                 .into_iter()
                 .map(|e| SecurityEvent {
-                    timestamp: e.timestamp.to_rfc3339(),
+                    timestamp: e.timestamp.to_string(),
                     event_type: e.event_type,
                     user: e.user_id,
                     details: e.description,
