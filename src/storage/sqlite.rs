@@ -479,8 +479,8 @@ impl AuthStorage for SqliteStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use crate::tokens::TokenMetadata;
+    use chrono::Utc;
     use std::collections::HashMap;
 
     async fn create_test_storage() -> SqliteStorage {
