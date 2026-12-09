@@ -211,20 +211,26 @@ class MFAService:
         )
 
     async def regenerate_backup_codes(
-        self, password: str | None = None
+        self, password: str | None = None, mfa_code: str | None = None
     ) -> dict[str, Any]:
         """Regenerate MFA backup codes.
 
         Args:
-            password: Retained for backward compatibility. The current REST endpoint ignores it.
+            password: The account password, required by the server.
+            mfa_code: For an account with no password, the current authenticator code.
 
         Returns:
             New backup codes.
 
         """
-        del password
+        data: dict[str, str] = {}
+        if password is not None:
+            data["current_password"] = password
+        if mfa_code is not None:
+            data["current_mfa_code"] = mfa_code
+        config = RequestConfig(json_data=data)
         return await self._client.make_request(
-            "POST", "/mfa/regenerate-backup-codes"
+            "POST", "/mfa/regenerate-backup-codes", config=config
         )
 
     async def verify_backup_code(self, code: str) -> dict[str, Any]:

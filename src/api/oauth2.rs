@@ -682,6 +682,8 @@ async fn handle_authorization_code_grant(
         "user_id": user_id,
         "client_id": client_id,
         "scopes": scope,
+        "family_id": uuid::Uuid::new_v4().simple().to_string(),
+        "issued_at_ms": chrono::Utc::now().timestamp_millis(),
     });
     let refresh_key = format!("oauth2_refresh_token:{}", refresh_token_value);
     if let Err(e) = state
@@ -848,6 +850,73 @@ async fn authenticate_token_client(
 /// Lifetime of a stored refresh token, and of the marker that records it was redeemed.
 const REFRESH_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 
+/// The marker that ends a refresh chain: no token of the family is redeemable while it stands.
+fn revoked_family_key(family: &str) -> String {
+    format!("oauth2_revoked_family:{family}")
+}
+
+/// A spent refresh token was presented again, so two parties hold the chain: end all of it
+/// (RFC 9700 section 4.14.2). It outlives the newest token the chain can hold.
+async fn revoke_refresh_family(state: &ApiState, family: &str) {
+    tracing::warn!("OAuth2 refresh token reuse detected; revoking its chain");
+    if let Err(e) = state
+        .auth_framework
+        .storage()
+        .store_kv(
+            &revoked_family_key(family),
+            b"reuse",
+            Some(REFRESH_TOKEN_TTL + std::time::Duration::from_secs(60)),
+        )
+        .await
+    {
+        tracing::error!("Could not revoke refresh chain after reuse: {:?}", e);
+    }
+}
+
+/// Logout and revocation: end the chain `token` belongs to, whether it is the chain's current token or one
+/// already rotated out. A string this server did not issue is a no-op that stores nothing.
+pub(crate) async fn end_refresh_chain(state: &ApiState, token: &str) -> crate::errors::Result<()> {
+    // The token becomes part of a storage key: bound its size.
+    if token.is_empty() || token.len() > 8192 {
+        return Ok(());
+    }
+    let storage = state.auth_framework.storage();
+    let refresh_key = format!("oauth2_refresh_token:{token}");
+    let record = storage.get_kv(&refresh_key).await?;
+    let family = match &record {
+        Some(data) => serde_json::from_slice::<serde_json::Value>(data)
+            .ok()
+            .and_then(|stored| stored["family_id"].as_str().map(String::from)),
+        // Rotated out: its spent marker names the chain.
+        None => storage
+            .get_kv(&format!("oauth2_refresh_consumed:{token}"))
+            .await?
+            .filter(|family| family != b"1")
+            .map(|family| String::from_utf8_lossy(&family).into_owned()),
+    };
+    if let Some(family) = family {
+        storage
+            .store_kv(
+                &revoked_family_key(&family),
+                b"logout",
+                Some(REFRESH_TOKEN_TTL + std::time::Duration::from_secs(60)),
+            )
+            .await?;
+    }
+    if record.is_some() {
+        // A record without a chain id has no family marker to rely on.
+        storage
+            .store_kv(
+                &format!("oauth2_revoked_token:{token}"),
+                b"logout",
+                Some(REFRESH_TOKEN_TTL),
+            )
+            .await?;
+        storage.delete_kv(&refresh_key).await?;
+    }
+    Ok(())
+}
+
 /// RFC 6749 §6 / §10.4: a refresh token issued to `stored_client` is
 /// redeemable only by that client.
 ///
@@ -957,6 +1026,21 @@ async fn handle_refresh_token_grant(
             Err(_) => return ApiResponse::error_typed("invalid_grant", "Invalid refresh token"),
         },
         Ok(None) => {
+            // A rotated-out token has no record left, but its spent marker names its chain.
+            // (Markers written by older releases hold "1" and name none.)
+            match state.auth_framework.storage().get_kv(&consumed_key).await {
+                Ok(Some(family)) if family != b"1" => {
+                    revoke_refresh_family(&state, &String::from_utf8_lossy(&family)).await;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::error!("Failed to check for refresh token reuse: {:?}", e);
+                    return ApiResponse::error_typed(
+                        "server_error",
+                        "Failed to validate refresh token",
+                    );
+                }
+            }
             return ApiResponse::error_typed("invalid_grant", "Refresh token not found or expired");
         }
         Err(e) => {
@@ -965,34 +1049,9 @@ async fn handle_refresh_token_grant(
         }
     };
 
-    // Claim the token: of any number of simultaneous redemptions exactly one proceeds (atomic
-    // set-if-absent). The marker is only written for a token that exists. It must outlive the
-    // token: if the old record's delete fails during rotation (below), this marker is the only
-    // thing that stops the rotated-out token being redeemed again.
-    match state
-        .auth_framework
-        .storage()
-        .store_kv_if_absent(&consumed_key, b"1", Some(REFRESH_TOKEN_TTL))
-        .await
-    {
-        Ok(true) => {}
-        Ok(false) => {
-            return ApiResponse::error_typed("invalid_grant", "Refresh token already consumed");
-        }
-        Err(e) => {
-            tracing::error!("Failed to claim refresh token: {:?}", e);
-            return ApiResponse::error_typed("server_error", "Failed to validate refresh token");
-        }
-    }
-
     let user_id = match stored["user_id"].as_str() {
         Some(u) => u.to_string(),
         None => {
-            let _ = state
-                .auth_framework
-                .storage()
-                .delete_kv(&consumed_key)
-                .await;
             return ApiResponse::error_typed("invalid_grant", "Malformed refresh token data");
         }
     };
@@ -1002,18 +1061,13 @@ async fn handle_refresh_token_grant(
         // A client_id of some other type cannot be checked: fail closed
         // instead of silently skipping the binding.
         _ => {
-            let _ = state
-                .auth_framework
-                .storage()
-                .delete_kv(&consumed_key)
-                .await;
             return ApiResponse::error_typed("invalid_grant", "Malformed refresh token data");
         }
     };
 
     // A token issued to a client is redeemable only by that client. A refused
-    // attempt releases the consumed marker set above, so merely seeing a
-    // refresh token (and presenting it wrongly) cannot burn it.
+    // attempt spends nothing, so merely seeing a refresh token (and presenting it
+    // wrongly) cannot burn it.
     if let Some(stored_client) = client_id.as_deref()
         && let Err(refusal) = authorize_refresh_client(
             &state,
@@ -1023,15 +1077,83 @@ async fn handle_refresh_token_grant(
         )
         .await
     {
-        if let Err(e) = state
-            .auth_framework
-            .storage()
-            .delete_kv(&consumed_key)
-            .await
-        {
-            tracing::warn!("Failed to release refresh consumed marker: {:?}", e);
-        }
         return *refusal;
+    }
+
+    // A record written by an older release names no chain (it starts one here) and no
+    // issue time (it counts as older than any credential reset).
+    let family = stored["family_id"]
+        .as_str()
+        .map(String::from)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let granted_at_ms = stored["issued_at_ms"].as_i64().unwrap_or(0);
+    match state
+        .auth_framework
+        .storage()
+        .get_kv(&revoked_family_key(&family))
+        .await
+    {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return ApiResponse::error_typed("invalid_grant", "Refresh token has been revoked");
+        }
+        Err(e) => {
+            tracing::error!("Refresh chain revocation check failed: {:?}", e);
+            return ApiResponse::error_typed("server_error", "Failed to validate refresh token");
+        }
+    }
+
+    // The grant does not outlive the account, or a reset of its credentials.
+    let storage = state.auth_framework.storage();
+    let account = match crate::account_state::ensure_account_active(
+        storage.as_ref(),
+        &user_id,
+        !state.auth_framework.config().federated_subjects,
+    )
+    .await
+    {
+        Ok(()) => {
+            crate::account_state::ensure_issued_after_revocation(
+                storage.as_ref(),
+                &user_id,
+                granted_at_ms,
+            )
+            .await
+        }
+        refused => refused,
+    };
+    if let Err(e) = account {
+        tracing::warn!("Refresh grant refused: {}", e);
+        return ApiResponse::error_typed("invalid_grant", "Refresh token is no longer valid");
+    }
+
+    // Claim the token: of any number of simultaneous redemptions exactly one proceeds (atomic
+    // set-if-absent). It must outlive the token: if the old record's delete fails during
+    // rotation (below), this marker is the only thing that stops the rotated-out token being
+    // redeemed again (#117). It holds the chain id, so that a later replay can end the chain.
+    match storage
+        .store_kv_if_absent(&consumed_key, family.as_bytes(), Some(REFRESH_TOKEN_TTL))
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            // End the chain the winner's marker names: a record without a chain id gave this
+            // attempt an id of its own, which no token carries.
+            let claimed = match storage.get_kv(&consumed_key).await {
+                Ok(Some(winner)) if winner != b"1" => String::from_utf8_lossy(&winner).into_owned(),
+                Ok(_) => family,
+                Err(e) => {
+                    tracing::error!("Could not read the winning chain id: {:?}", e);
+                    family
+                }
+            };
+            revoke_refresh_family(&state, &claimed).await;
+            return ApiResponse::error_typed("invalid_grant", "Refresh token already consumed");
+        }
+        Err(e) => {
+            tracing::error!("Failed to claim refresh token: {:?}", e);
+            return ApiResponse::error_typed("server_error", "Failed to validate refresh token");
+        }
     }
 
     let mut scopes: Vec<String> = stored["scopes"]
@@ -1091,6 +1213,8 @@ async fn handle_refresh_token_grant(
         "user_id": user_id,
         "client_id": client_id,
         "scopes": scope,
+        "family_id": family,
+        "issued_at_ms": granted_at_ms,
     });
     let new_refresh_key = format!("oauth2_refresh_token:{}", new_refresh_token);
     if let Err(e) = state
@@ -1205,7 +1329,10 @@ async fn revocation_caller_is(
 /// there), so revocation is effective for the marker's full TTL even if
 /// the delete itself fails.
 ///
-/// Only a token this server issued is acted on; anything else is a no-op that answers like
+/// A refresh token that was already rotated out ends its chain, with no client
+/// authentication (presenting it to the token endpoint does the same).
+///
+/// Otherwise only a token this server issued is acted on; anything else is a no-op that answers like
 /// success (RFC 7009 section 2.2) and stores nothing. A refresh token issued to an OAuth client
 /// is revoked only by that client (RFC 7009 section 2.1): a confidential client authenticates
 /// with HTTP Basic or `client_id` / `client_secret` in the body, a public one names itself with
@@ -1254,6 +1381,15 @@ pub async fn revoke(
         }
     };
     if issued_jwt.is_none() && refresh_record.is_none() {
+        // A rotated-out refresh token still names its chain: end it, as presenting that token
+        // to the token endpoint would. Anything else stores nothing.
+        if let Err(e) = end_refresh_chain(&state, &req.token).await {
+            tracing::error!(
+                "Failed to revoke the chain of a spent refresh token: {:?}",
+                e
+            );
+            return ApiResponse::error_typed("server_error", "Failed to revoke token");
+        }
         return ApiResponse::success(serde_json::json!({
             "message": "Token revoked successfully"
         }));

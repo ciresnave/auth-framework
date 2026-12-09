@@ -36,6 +36,18 @@ MFAVerifyRequest:
     required:
         - totp_code
 
+MFAStepUpRequest:
+    type: object
+    description: Identity confirmation for POST /mfa/setup and POST /mfa/regenerate-backup-codes.
+    properties:
+        current_password:
+            type: string
+            format: password
+        current_mfa_code:
+            type: string
+            description: For an account with no password, the current code of its enrolled authenticator app.
+            pattern: "^[0-9]{6}$"
+
 DisableMFARequest:
     type: object
     description: Request body for POST /mfa/disable.

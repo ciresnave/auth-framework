@@ -83,6 +83,33 @@ impl std::fmt::Debug for MfaDisableRequest {
     }
 }
 
+/// Identity confirmation for `/mfa/setup` and `/mfa/regenerate-backup-codes`.
+#[derive(Default, Deserialize)]
+pub struct MfaStepUpRequest {
+    /// Account password.
+    #[serde(default)]
+    pub current_password: Option<String>,
+    /// For an account with no local password: the current code of its enrolled
+    /// authenticator app.
+    #[serde(default)]
+    pub current_mfa_code: Option<String>,
+}
+
+impl std::fmt::Debug for MfaStepUpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("MfaStepUpRequest");
+        d.field(
+            "current_password",
+            &crate::utils::redact::redacted(&self.current_password),
+        );
+        d.field(
+            "current_mfa_code",
+            &crate::utils::redact::redacted(&self.current_mfa_code),
+        );
+        d.finish()
+    }
+}
+
 /// Current MFA enrollment status for the authenticated user.
 #[derive(Debug, Serialize)]
 pub struct MfaStatusResponse {
@@ -162,14 +189,33 @@ pub(crate) fn verify_totp_code(provided: &str, secret_bytes: &[u8], now: u64) ->
 /// - `secret` – base32-encoded secret for manual entry into an authenticator
 /// - `qr_code` – `otpauth://` URI that can be converted to a QR code
 /// - `backup_codes` – **shown once**; user must save these before calling `/mfa/verify`
+///
+/// The caller confirms their identity with [`MfaStepUpRequest`]. An account with neither a
+/// local password nor an enrolled authenticator app has nothing to confirm with, and may
+/// enrol its first one with the bearer token alone.
 pub async fn setup_mfa(
     State(state): State<ApiState>,
     headers: HeaderMap,
+    req: Option<Json<MfaStepUpRequest>>,
 ) -> ApiResponse<MfaSetupResponse> {
+    let Json(req) = req.unwrap_or_default();
     match extract_bearer_token(&headers) {
         Some(token) => {
             match validate_api_token(&state.auth_framework, &token).await {
                 Ok(auth_token) => {
+                    match crate::api::auth::require_password_step_up(
+                        &state,
+                        &auth_token.user_id,
+                        req.current_password.as_deref(),
+                        req.current_mfa_code.as_deref(),
+                    )
+                    .await
+                    {
+                        // `STEP_UP_UNAVAILABLE`: no password and no authenticator yet.
+                        Ok(()) | Err(("STEP_UP_UNAVAILABLE", _)) => {}
+                        Err((code, message)) => return ApiResponse::error_typed(code, message),
+                    }
+
                     // Generate a 20-byte (160-bit) random TOTP secret.
                     let mut secret_bytes = [0u8; 20];
                     rand::rng().fill_bytes(&mut secret_bytes);
@@ -484,10 +530,13 @@ pub async fn get_mfa_status(
 ///
 /// Replaces all existing backup codes with a fresh set.  MFA must be enabled.
 /// The new plaintext codes are returned **once** and are not stored.
+/// The caller confirms their identity with [`MfaStepUpRequest`].
 pub async fn regenerate_backup_codes(
     State(state): State<ApiState>,
     headers: HeaderMap,
+    req: Option<Json<MfaStepUpRequest>>,
 ) -> ApiResponse<Vec<String>> {
+    let Json(req) = req.unwrap_or_default();
     match extract_bearer_token(&headers) {
         Some(token) => {
             match validate_api_token(&state.auth_framework, &token).await {
@@ -500,6 +549,17 @@ pub async fn regenerate_backup_codes(
                             "MFA_NOT_ENABLED",
                             "MFA is not enabled for this account",
                         );
+                    }
+
+                    if let Err((code, message)) = crate::api::auth::require_password_step_up(
+                        &state,
+                        &auth_token.user_id,
+                        req.current_password.as_deref(),
+                        req.current_mfa_code.as_deref(),
+                    )
+                    .await
+                    {
+                        return ApiResponse::error_typed(code, message);
                     }
 
                     let (plaintext, hashed) = generate_backup_codes();

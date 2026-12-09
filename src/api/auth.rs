@@ -867,8 +867,12 @@ pub async fn logout(
                     tracing::info!("Refresh token revoked (JTI: {})", claims.jti);
                 }
             }
+            // Not a session JWT: it may be an OAuth refresh token.
             Err(_) => {
-                tracing::debug!("Logout called with invalid/expired refresh token");
+                if let Err(e) = crate::api::oauth2::end_refresh_chain(&state, refresh_token).await {
+                    tracing::error!("Failed to end the OAuth refresh chain on logout: {}", e);
+                    return ApiResponse::error_typed("server_error", "Failed to log out");
+                }
             }
         }
     }
