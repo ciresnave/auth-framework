@@ -118,6 +118,11 @@ export interface MFAVerifyResponse {
   backup_codes?: string[];
 }
 
+export interface MFAStepUpRequest {
+  current_password?: string;
+  current_mfa_code?: string;
+}
+
 export interface DisableMFARequest {
   password: string;
   code: string;

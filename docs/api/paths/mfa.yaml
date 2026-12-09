@@ -8,6 +8,12 @@ setup:
         operationId: setupMFA
         security:
             - bearerAuth: []
+        requestBody:
+            required: false
+            content:
+                application/json:
+                    schema:
+                        $ref: "../schemas/mfa.yaml#/MFAStepUpRequest"
         responses:
             "200":
                 description: MFA setup information generated
@@ -107,6 +113,12 @@ regenerateBackupCodes:
         operationId: regenerateBackupCodes
         security:
             - bearerAuth: []
+        requestBody:
+            required: false
+            content:
+                application/json:
+                    schema:
+                        $ref: "../schemas/mfa.yaml#/MFAStepUpRequest"
         responses:
             "200":
                 description: New backup codes generated
