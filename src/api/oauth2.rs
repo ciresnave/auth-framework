@@ -1113,8 +1113,12 @@ async fn handle_refresh_token_grant(
     .await
     {
         Ok(()) => {
-            crate::account_state::ensure_issued_after_revocation(storage.as_ref(), &user_id, granted_at_ms)
-                .await
+            crate::account_state::ensure_issued_after_revocation(
+                storage.as_ref(),
+                &user_id,
+                granted_at_ms,
+            )
+            .await
         }
         refused => refused,
     };
