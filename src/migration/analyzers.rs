@@ -326,6 +326,9 @@ fn parse_json_user_assignment(
         None | Some(Value::Null) => None,
         Some(value) => Some(
             value
+                // `toml` hands a native datetime to serde as a one-key table.
+                .get("$__toml_private_datetime")
+                .unwrap_or(value)
                 .as_str()
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                 .ok_or_else(|| {
@@ -589,6 +592,18 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn accepts_a_native_toml_datetime_expiry() {
+        let parse = |text: &str| {
+            let value: serde_json::Value = toml::from_str(text).unwrap();
+            super::parse_json_user_assignment("u", &value)
+        };
+        let good = parse("expires_at = 2030-01-01T00:00:00Z").unwrap();
+        assert_eq!(good.expiration.unwrap().timestamp(), 1_893_456_000);
+        // No offset: the instant is unknown, so it stays an error.
+        assert!(parse("expires_at = 2030-01-01T00:00:00").is_err());
+    }
 
     #[tokio::test]
     async fn test_analyze_json_config() {

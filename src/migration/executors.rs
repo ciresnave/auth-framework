@@ -251,8 +251,14 @@ async fn execute_dry_run(
                     result.metrics.permissions_migrated += 1;
                 }
                 MigrationOperation::AssignUserRole {
-                    user_id, role_id, ..
+                    user_id,
+                    role_id,
+                    expiration,
                 } => {
+                    if expiration.is_some_and(|e| e <= chrono::Utc::now()) {
+                        record_skipped_assignment(&mut result, user_id, role_id);
+                        continue;
+                    }
                     log_message(
                         config,
                         &format!(
@@ -457,8 +463,11 @@ async fn execute_operation(
             role_id,
             expiration,
         } => {
-            execute_assign_user_role(user_id, role_id, expiration.as_ref(), ctx).await?;
-            result.metrics.users_migrated += 1;
+            if execute_assign_user_role(user_id, role_id, expiration.as_ref(), ctx).await? {
+                result.metrics.users_migrated += 1;
+            } else {
+                record_skipped_assignment(result, user_id, role_id);
+            }
         }
         MigrationOperation::Backup {
             backup_location,
@@ -602,13 +611,23 @@ async fn execute_create_permission(
     Ok(())
 }
 
-/// Execute user role assignment
+/// Report an assignment that was not made because its expiry has passed.
+fn record_skipped_assignment(result: &mut MigrationResult, user_id: &str, role_id: &str) {
+    result.warnings.push(format!(
+        "Assignment of role '{}' to user '{}' skipped: expiry has passed",
+        role_id, user_id
+    ));
+    result.metrics.warnings_generated += 1;
+}
+
+/// Execute user role assignment. Returns `false` when it was skipped because
+/// its expiry has passed.
 async fn execute_assign_user_role(
     user_id: &str,
     role_id: &str,
     expiration: Option<&chrono::DateTime<chrono::Utc>>,
     ctx: &mut ExecutionContext<'_>,
-) -> Result<(), MigrationError> {
+) -> Result<bool, MigrationError> {
     let config = ctx.config;
     log_message(
         config,
@@ -619,14 +638,23 @@ async fn execute_assign_user_role(
         log_message(config, &format!("  Expiration: {:?}", expiration));
     }
 
+    // `None`: no expiry. `Some(None)`: no time remaining.
+    let remaining = expiration.map(|exp| {
+        (*exp - chrono::Utc::now())
+            .to_std()
+            .ok()
+            .filter(|d| !d.is_zero())
+    });
+    let skipped = matches!(remaining, Some(None));
+
     // Integrate with live role-system when the enhanced-rbac feature is active.
     #[cfg(feature = "enhanced-rbac")]
     if let Some(rs) = ctx.role_system {
         let subject = Subject::new(user_id);
-        if let Some(exp) = expiration {
+        if let Some(remaining) = remaining {
             // Grant for the time remaining until the expiry.
-            match (*exp - chrono::Utc::now()).to_std() {
-                Ok(remaining) if !remaining.is_zero() => {
+            match remaining {
+                Some(remaining) => {
                     rs.elevate_role(&subject, role_id, Some(remaining))
                         .await
                         .map_err(|e| {
@@ -637,7 +665,7 @@ async fn execute_assign_user_role(
                         })?;
                     tracing::info!(user_id, role_id, "Role assigned in role-system");
                 }
-                _ => tracing::warn!(user_id, role_id, "Assignment skipped: no time remaining"),
+                None => tracing::warn!(user_id, role_id, "Assignment skipped: no time remaining"),
             }
         } else {
             rs.assign_role(&subject, role_id).await.map_err(|e| {
@@ -656,11 +684,12 @@ async fn execute_assign_user_role(
         "user_id": user_id,
         "role_id": role_id,
         "expiration": expiration.map(|e| e.to_rfc3339()),
+        "status": if skipped { "skipped" } else { "assigned" },
         "timestamp": chrono::Utc::now().to_rfc3339(),
     });
     append_manifest_record(config, &record).await?;
 
-    Ok(())
+    Ok(!skipped)
 }
 
 /// Execute backup operation
@@ -1437,6 +1466,30 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn expired_assignment_is_reported_as_skipped() {
+        let mut plan = create_test_plan();
+        plan.phases[0].operations = vec![MigrationOperation::AssignUserRole {
+            user_id: "user1".to_string(),
+            role_id: "test_role".to_string(),
+            expiration: Some(chrono::Utc::now() - chrono::Duration::hours(1)),
+        }];
+        let tmp = tempfile::tempdir().unwrap();
+        let config = MigrationConfig {
+            dry_run: false,
+            verbose: false,
+            working_directory: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let result = execute_migration_plan(&plan, &config).await.unwrap();
+        assert_eq!(result.metrics.users_migrated, 0);
+        assert_eq!(result.metrics.warnings_generated, 1);
+        assert_eq!(result.warnings.len(), 1);
+        let manifest =
+            std::fs::read_to_string(tmp.path().join("migration_manifest.jsonl")).unwrap();
+        assert!(manifest.contains(r#""status":"skipped""#), "{manifest}");
     }
 
     #[cfg(feature = "enhanced-rbac")]
