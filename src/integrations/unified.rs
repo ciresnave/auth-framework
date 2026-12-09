@@ -159,6 +159,7 @@ impl UnifiedAuthValidator {
             self.auth_framework.storage().as_ref(),
             token,
             false,
+            true,
         )
         .await?;
 

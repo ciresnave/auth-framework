@@ -19,6 +19,11 @@ mod access_token_validation_tests {
             .token_lifetime(Duration::from_secs(3600));
         let mut f = AuthFramework::new(config);
         f.initialize().await.unwrap();
+        // The subject of the test tokens is a live local account.
+        f.storage()
+            .store_kv("user:user_1", br#"{"id":"user_1","active":true}"#, None)
+            .await
+            .unwrap();
         Arc::new(f)
     }
 

@@ -1394,6 +1394,7 @@ pub async fn userinfo(
         state.auth_framework.storage().as_ref(),
         &token,
         false,
+        true,
     )
     .await
     {
