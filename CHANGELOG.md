@@ -5,6 +5,60 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc100] - 2026-12-09
+
+### Security
+
+- OAuth2 scopes and refresh tokens: a client can be granted only the scopes
+  it is registered for. `/oauth/authorize` refuses a request for any other scope with
+  `invalid_scope`; with no scope requested the client receives its registered scopes (a
+  client registered without scope information keeps the previous defaults: `openid profile
+  email`). The token endpoint clamps the scope of a code to the client's registration and
+  refuses codes for unregistered clients (`invalid_client`). Refresh tokens now carry a
+  `token_use: "refresh"` claim: `/auth/refresh` accepts only such tokens (the scope string
+  is no longer consulted), and a refresh token is not accepted as an access token by
+  `validate_api_token`. **Breaking:** refresh tokens issued before this change are not
+  accepted; users sign in again. Clients that relied on receiving scopes beyond their
+  registration must have those scopes registered; a registration that names an empty scope
+  grants nothing. The refresh grant enforces the current registration too. The axum, actix
+  and warp integration extractors are covered separately.
+- Authorization context client address: the address that `authorization_enhanced`
+  policies see (`AuthorizationContext::ip_address` and the `ip_address` entry of the request
+  context) is now the connection's peer address, or, when the peer is listed in
+  `ContextBuilder::with_trusted_proxies` / `ApiState::trusted_proxies`, the client that proxy
+  forwarded for (rightmost `X-Forwarded-For` entry that is not itself a trusted proxy). A raw
+  `X-Forwarded-For` / `X-Real-IP` is never copied into the context any more, and a request
+  with no peer address has no client address. Serve the router with
+  `into_make_service_with_connect_info::<SocketAddr>()`. Behind a reverse proxy, list the proxy
+  in BOTH places (`ApiServer::with_trusted_proxies` and `ContextBuilder::with_trusted_proxies`),
+  and do not put the proxy's own address in `corporate_networks` or an `IpWhitelist`: an
+  unlisted proxy makes every client look like the proxy. `ip_address` is now always a single
+  canonical IP (it used to be the raw header, e.g. `a, b, c`) and is absent without a peer
+  address; a `ConnectInfo<IpAddr>` inserted by the integrator is no longer read.
+- Rate limiting: the request rate limiter now identifies a client by the
+  connection's peer address; `X-Forwarded-For` / `X-Real-IP` are believed only when the
+  peer is listed in the new `ApiServer::with_trusted_proxies` (default: none), using the
+  rightmost entry that is not itself a trusted proxy. `ApiServer::start` serves with
+  connect-info. **Action required if you serve `build_router()` yourself:** use
+  `into_make_service_with_connect_info::<SocketAddr>()`; without a peer address all
+  requests share one bucket. **If a reverse proxy sits in front of this server:** list its
+  address with `with_trusted_proxies`, otherwise every client appears as the proxy.
+  `ApiState` gains a `trusted_proxies` field. Every trusted proxy must APPEND to
+  `X-Forwarded-For` (not pass the client's value through); `X-Real-IP` is not consulted;
+  proxies are listed by exact address (no CIDR).
+- Email verification: the verification token is delivered only through the
+  new `EmailVerificationSender` trait (install one with
+  `ApiState::with_email_verification_sender`) and is no longer part of any HTTP response.
+  `POST /auth/resend-verification` now returns one identical response for every address
+  (unknown, pending, already verified, delivery failed). **Breaking:** the
+  `verification_token` field is removed from `VerificationSentResponse`; `ApiState` gains
+  an `email_verification_sender` field (use `ApiState::new` + the builder). Without a
+  sender installed, no message can be delivered and email verification cannot complete
+  (`ApiServer::with_email_verification_sender` installs one for the built-in router).
+  A token is now bound to the address it was mailed to and verifies only that address;
+  changing the address on the profile clears `email_verified`. Tokens issued before this
+  change are not accepted (request a new one).
+
 ## [0.5.0-rc99] - 2026-12-08
 
 ### Changed
@@ -693,19 +747,6 @@ Advisory: GHSA-742x-c9cx-9g4v.
 
 ### Security
 
-- OAuth2 scopes and refresh tokens: a client can be granted only the scopes
-  it is registered for. `/oauth/authorize` refuses a request for any other scope with
-  `invalid_scope`; with no scope requested the client receives its registered scopes (a
-  client registered without scope information keeps the previous defaults: `openid profile
-  email`). The token endpoint clamps the scope of a code to the client's registration and
-  refuses codes for unregistered clients (`invalid_client`). Refresh tokens now carry a
-  `token_use: "refresh"` claim: `/auth/refresh` accepts only such tokens (the scope string
-  is no longer consulted), and a refresh token is not accepted as an access token by
-  `validate_api_token`. **Breaking:** refresh tokens issued before this change are not
-  accepted; users sign in again. Clients that relied on receiving scopes beyond their
-  registration must have those scopes registered; a registration that names an empty scope
-  grants nothing. The refresh grant enforces the current registration too. The axum, actix
-  and warp integration extractors are covered separately.
 - Fixed GHSA-cw9x-gg6m-9cqr (critical): the WebAuthn/passkey registration and
   sign-in endpoints did not require authentication. An unauthenticated caller
   could register a credential of their own for any username and then sign in
