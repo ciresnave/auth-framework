@@ -6,7 +6,6 @@
 //! configuration guidelines.
 
 use crate::errors::{AuthError, Result};
-use chrono::Utc;
 use jsonwebtoken::{Algorithm, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -289,7 +288,7 @@ impl JwtBestPracticesValidator {
 
     /// Validate standard JWT claims
     pub fn validate_standard_claims(&mut self, claims: &SecureJwtClaims) -> Result<()> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         // Validate expiration
         if claims.exp <= now {

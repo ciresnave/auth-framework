@@ -38,7 +38,7 @@ impl GrafanaExporter {
         serde_json::json!({
             "dashboard": "auth-framework",
             "metrics": metrics,
-            "timestamp": chrono::Utc::now().timestamp()
+            "timestamp": jiff::Timestamp::now().as_second()
         })
     }
 }
@@ -47,7 +47,7 @@ impl DataDogExporter {
     /// Export metrics to DataDog format
     pub async fn export(&self, metrics: HashMap<String, f64>) -> Vec<serde_json::Value> {
         // IMPLEMENTATION COMPLETE: DataDog format export
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = jiff::Timestamp::now().as_second();
 
         metrics
             .into_iter()

@@ -3,7 +3,6 @@ use crate::errors::{AuthError, Result, StorageError};
 use crate::storage::{AuthStorage, SessionData};
 use crate::tokens::AuthToken;
 use async_trait::async_trait;
-use chrono::Utc;
 use sqlx::{Row, SqlitePool};
 use std::time::Duration;
 
@@ -108,7 +107,7 @@ impl SqliteStorage {
 /// late. (`ttl.as_secs()` truncated the sub-second part, which made a TTL such as 1.5 s expire
 /// anywhere between 0.5 s and 1.5 s after being stored.)
 fn expires_at_secs(ttl: Duration) -> i64 {
-    let expires_ms = Utc::now().timestamp_millis() + ttl.as_millis() as i64;
+    let expires_ms = jiff::Timestamp::now().as_millisecond() + ttl.as_millis() as i64;
     (expires_ms - 1).div_euclid(1000)
 }
 
@@ -262,7 +261,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn count_active_sessions(&self) -> Result<u64> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let row = sqlx::query("SELECT COUNT(*) as cnt FROM sessions WHERE expires_at > ?")
             .bind(now)
             .fetch_one(&self.pool)
@@ -298,7 +297,7 @@ impl AuthStorage for SqliteStorage {
         value: &[u8],
         ttl: Option<Duration>,
     ) -> Result<bool> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let expires_at = ttl.map(expires_at_secs);
 
         // One statement: insert, or take over an EXPIRED row; a live row is left alone.
@@ -331,7 +330,7 @@ impl AuthStorage for SqliteStorage {
         if remove.is_empty() {
             return Ok(false);
         }
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let expires_at = ttl.map(expires_at_secs);
         let mut tx = self.pool.begin().await.map_err(storage_err)?;
 
@@ -385,7 +384,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn get_kv(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let row = sqlx::query("SELECT value, expires_at FROM kv_store WHERE key = ?")
             .bind(key)
             .fetch_optional(&self.pool)
@@ -407,7 +406,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn get_kv_ttl(&self, key: &str) -> Result<Option<Duration>> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let row = sqlx::query("SELECT expires_at FROM kv_store WHERE key = ?")
             .bind(key)
             .fetch_optional(&self.pool)
@@ -439,7 +438,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn list_kv_keys(&self, prefix: &str) -> Result<Vec<String>> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let rows = sqlx::query(
             "SELECT key FROM kv_store WHERE key LIKE ? AND (expires_at IS NULL OR expires_at >= ?) ORDER BY key",
         )
@@ -453,7 +452,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn cleanup_expired(&self) -> Result<()> {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         sqlx::query("DELETE FROM kv_store WHERE expires_at IS NOT NULL AND expires_at < ?")
             .bind(now)
@@ -481,6 +480,7 @@ impl AuthStorage for SqliteStorage {
 mod tests {
     use super::*;
     use crate::tokens::TokenMetadata;
+    use chrono::Utc;
     use std::collections::HashMap;
 
     async fn create_test_storage() -> SqliteStorage {

@@ -2576,7 +2576,7 @@ fn ensure_ca_certificate(der: &[u8]) -> Result<()> {
             ));
         }
     }
-    let now = Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     if now < cert.validity().not_before.timestamp() {
         return Err(AuthError::InvalidRequest(
             "CA certificate is not yet valid".to_string(),
@@ -5393,7 +5393,7 @@ mod tests {
             x509_parser::revocation_list::CertificateRevocationList::from_der(&second).unwrap();
         assert!(second.crl_number().unwrap() > first.crl_number().unwrap());
         assert!(
-            first.last_update().timestamp() <= Utc::now().timestamp() - 240,
+            first.last_update().timestamp() <= jiff::Timestamp::now().as_second() - 240,
             "backdated"
         );
         for entry in first.iter_revoked_certificates() {

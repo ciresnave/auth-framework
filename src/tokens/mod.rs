@@ -51,7 +51,6 @@ impl ValidatedToken {
 /// [`AuthFramework::authenticate`](crate::auth::AuthFramework::authenticate).
 /// Contains the encoded `access_token` string, optional `refresh_token`,
 /// granted scopes, and contextual [`TokenMetadata`].
-#[cfg_attr(feature = "postgres-storage", derive(FromRow))]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AuthToken {
     /// Unique token identifier
@@ -101,6 +100,40 @@ pub struct AuthToken {
 
     /// Additional token metadata
     pub metadata: TokenMetadata,
+}
+
+/// Reads an `auth_tokens` row. The instants come as `issued_at_us` and `expires_at_us`,
+/// microseconds since the Unix epoch.
+#[cfg(feature = "postgres-storage")]
+impl<'r> FromRow<'r, sqlx::postgres::PgRow> for AuthToken {
+    fn from_row(row: &'r sqlx::postgres::PgRow) -> std::result::Result<Self, sqlx::Error> {
+        use sqlx::Row;
+        let instant = |column: &str| -> std::result::Result<DateTime<Utc>, sqlx::Error> {
+            let micros: i64 = row.try_get(column)?;
+            DateTime::from_timestamp_micros(micros).ok_or_else(|| sqlx::Error::ColumnDecode {
+                index: column.to_string(),
+                source: "timestamp out of range".into(),
+            })
+        };
+        Ok(Self {
+            token_id: row.try_get("token_id")?,
+            user_id: row.try_get("user_id")?,
+            access_token: row.try_get("access_token")?,
+            token_type: row.try_get("token_type")?,
+            subject: row.try_get("subject")?,
+            issuer: row.try_get("issuer")?,
+            refresh_token: row.try_get("refresh_token")?,
+            issued_at: instant("issued_at_us")?,
+            expires_at: instant("expires_at_us")?,
+            scopes: row.try_get("scopes")?,
+            auth_method: row.try_get("auth_method")?,
+            client_id: row.try_get("client_id")?,
+            user_profile: row.try_get("user_profile")?,
+            permissions: row.try_get("permissions")?,
+            roles: row.try_get("roles")?,
+            metadata: row.try_get("metadata")?,
+        })
+    }
 }
 
 impl std::fmt::Debug for AuthToken {
@@ -1558,7 +1591,7 @@ impl TokenManager {
             keys.push(Self::jwks_from_public_pem(public, self.algorithm)?);
         }
 
-        if self.previous_key_live(Utc::now().timestamp())
+        if self.previous_key_live(jiff::Timestamp::now().as_second())
             && let Some(KeyMaterial::Rsa { public, .. }) = &self.previous_key_material
         {
             let previous = Self::jwks_from_public_pem(public, self.algorithm)?;
@@ -1680,7 +1713,7 @@ impl TokenManager {
     /// Rotate HMAC key, keeping the current key as the previous decoding key
     /// to seamlessly allow verification of tokens signed with the old key.
     pub fn rotate_hmac_key(&mut self, new_secret: &[u8]) {
-        self.rotate_hmac_key_at(new_secret, Utc::now().timestamp());
+        self.rotate_hmac_key_at(new_secret, jiff::Timestamp::now().as_second());
     }
 
     fn rotate_hmac_key_at(&mut self, new_secret: &[u8], now: i64) {
@@ -1710,7 +1743,7 @@ impl TokenManager {
         if let KeyMaterial::Rsa { public, .. } = &self.key_material {
             self.previous_decoding_key = DecodingKey::from_rsa_pem(public).ok();
             self.previous_key_material = Some(self.key_material.clone());
-            self.previous_rotated_at = Some(Utc::now().timestamp());
+            self.previous_rotated_at = Some(jiff::Timestamp::now().as_second());
         }
 
         // Set new key
@@ -1926,7 +1959,7 @@ impl TokenManager {
 
     /// Validate and decode a JWT token.
     pub fn validate_jwt_token(&self, token: &str) -> Result<JwtClaims> {
-        self.validate_jwt_token_at(token, Utc::now().timestamp())
+        self.validate_jwt_token_at(token, jiff::Timestamp::now().as_second())
     }
 
     fn validate_jwt_token_at(&self, token: &str, now: i64) -> Result<JwtClaims> {
@@ -2394,7 +2427,7 @@ mod tests {
         let token = old
             .create_jwt_token("user-1", vec!["read".into()], Some(old_lifetime))
             .unwrap();
-        let at = Utc::now().timestamp();
+        let at = jiff::Timestamp::now().as_second();
         let mut manager = old;
         manager.rotate_hmac_key_at(NEW_SECRET, at);
         (manager, token, at)
@@ -2428,7 +2461,7 @@ mod tests {
         // now was "issued" after it.
         let old = TokenManager::new_hmac(OLD_SECRET, "iss", "aud");
         let mut m = old.clone();
-        m.rotate_hmac_key_at(NEW_SECRET, Utc::now().timestamp() - 100);
+        m.rotate_hmac_key_at(NEW_SECRET, jiff::Timestamp::now().as_second() - 100);
         let late = old
             .create_jwt_token("user-1", vec![], Some(Duration::from_secs(3600)))
             .unwrap();

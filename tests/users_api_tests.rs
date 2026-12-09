@@ -101,7 +101,7 @@ mod users_api_tests {
     fn current_totp(secret_b32: &str) -> String {
         let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: false }, secret_b32)
             .expect("TOTP secret should be valid base32");
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = jiff::Timestamp::now().as_second() as u64;
         totp_lite::totp_custom::<totp_lite::Sha1>(30, 6, &secret_bytes, now)
     }
 

@@ -36,7 +36,7 @@ async fn test_jwt_signature_validation() {
     let mut auth_framework = AuthFramework::new(config);
     auth_framework.initialize().await.unwrap();
 
-    let now = Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let claims = TestClaims {
         sub: "admin".to_string(),
         iss: "auth-framework".to_string(),

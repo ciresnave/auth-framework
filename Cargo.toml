@@ -59,7 +59,7 @@
   readme        = "README.md"
   repository    = "https://github.com/ciresnave/auth-framework"
   rust-version  = "1.95"
-  version       = "0.6.0-rc350"
+  version       = "0.6.0-rc351"
 
 [workspace]
   # auth-storage-sqlite shares this crate's Cargo.lock/resolution so it
@@ -154,6 +154,7 @@
 
   # Time handling
   chrono = { version = "0.4.42", features = ["serde"] }
+  jiff   = { version = "1.1.0", features = ["serde"] }
 
   # UUID generation
   uuid = { version = "1.18.1", features = ["serde", "v4"] }
@@ -446,7 +447,6 @@
   # It adds no code: sqlx-sqlite already depends on it and picks its features.
   libsqlite3-sys = { version = ">=0.39, <0.41", optional = true }
   sqlx = { version = "0.9.1", features = [
-    "chrono",
     "runtime-tokio",
     "tls-rustls",
     "uuid",

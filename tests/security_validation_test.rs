@@ -45,7 +45,7 @@ async fn test_jwt_signature_bypass_prevention() {
     println!("✅ AuthFramework initialized with secure configuration");
 
     // Test 1: Attempt to create a malicious JWT without proper signing
-    let now = Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let malicious_claims = MaliciousJwtClaims {
         sub: "admin".to_string(),
         iss: "auth-framework".to_string(),

@@ -116,10 +116,10 @@ impl ReportGenerator {
         let report = serde_json::json!({
             "report_type": format!("{:?}", report_type),
             "time_range": {
-                "start": time_range.start.to_rfc3339(),
-                "end": time_range.end.to_rfc3339(),
+                "start": time_range.start.to_string(),
+                "end": time_range.end.to_string(),
             },
-            "generated_at": chrono::Utc::now().to_rfc3339(),
+            "generated_at": jiff::Timestamp::now().to_string(),
             "summary": {
                 "total_events": total_events,
                 "success_count": success_count,

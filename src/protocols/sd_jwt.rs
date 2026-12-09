@@ -245,7 +245,7 @@ impl SdJwtIssuer {
         }
 
         // Add standard JWT claims.
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = jiff::Timestamp::now().as_second() as u64;
         payload.insert("iss".to_string(), serde_json::json!(self.config.issuer));
         payload.insert("iat".to_string(), serde_json::json!(now));
         payload.insert(

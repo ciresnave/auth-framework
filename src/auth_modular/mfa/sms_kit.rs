@@ -313,7 +313,7 @@ impl SmsKitManager {
     }
 
     async fn check_rate_limits(&self, user_id: &str) -> Result<()> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let hour_ago = now - 3600;
         let day_ago = now - 86400;
 
@@ -454,7 +454,7 @@ impl SmsKitManager {
             SmsKitProvider::Development => {
                 info!("📱 [SMSKit Development] SMS sent to: {}", phone_number);
                 info!("   Message: <{} bytes, not logged>", message.len());
-                Ok(format!("dev_msg_{}", chrono::Utc::now().timestamp()))
+                Ok(format!("dev_msg_{}", jiff::Timestamp::now().as_second()))
             }
         };
 
@@ -476,7 +476,7 @@ impl SmsKitManager {
                             info!("   Message: <{} bytes, not logged>", message.len());
                             Ok(format!(
                                 "dev_fallback_msg_{}",
-                                chrono::Utc::now().timestamp()
+                                jiff::Timestamp::now().as_second()
                             ))
                         }
                         _ => Err(primary_err),
@@ -589,7 +589,7 @@ impl SmsKitManager {
     }
 
     async fn update_rate_limits(&self, user_id: &str) -> Result<()> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         let hourly_key = format!("smskit:{}:hourly", user_id);
         let hourly_count = self.get_sms_count(&hourly_key, now - 3600).await? + 1;

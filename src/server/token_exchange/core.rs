@@ -758,7 +758,7 @@ impl TokenExchangeManager {
         let not_on_or_after = self.extract_saml_timestamp(xml, "NotOnOrAfter")?;
         let session_id = self.extract_xml_attribute(xml, "SessionIndex");
 
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         if let Some(value) = issue_instant {
             if value > now + 30 {
                 return Err(AuthError::auth_method(
@@ -1275,7 +1275,7 @@ mod tests {
         let store = std::sync::Arc::new(crate::storage::MemoryStorage::new());
         let manager = TokenExchangeManager::new(validator).with_revocation_store(store.clone());
         let sign = move |jti: &str, typ: &str| {
-            let now = chrono::Utc::now().timestamp();
+            let now = jiff::Timestamp::now().as_second();
             let claims = SecureJwtClaims {
                 sub: "user123".to_string(),
                 iss: "auth-framework".to_string(),
@@ -1335,7 +1335,7 @@ mod tests {
         let secret = config.jwt_secret.to_string();
         let manager = TokenExchangeManager::new(SecureJwtValidator::new(config).unwrap());
         let sign = |typ: &str| {
-            let now = chrono::Utc::now().timestamp();
+            let now = jiff::Timestamp::now().as_second();
             let claims = SecureJwtClaims {
                 sub: "user123".to_string(),
                 iss: "auth-framework".to_string(),
@@ -1420,9 +1420,9 @@ mod tests {
                 sub: "user123".to_string(),
                 iss: "auth.example.com".to_string(),
                 aud: "api.example.com".to_string(),
-                exp: chrono::Utc::now().timestamp() + 3600,
-                nbf: chrono::Utc::now().timestamp(),
-                iat: chrono::Utc::now().timestamp(),
+                exp: jiff::Timestamp::now().as_second() + 3600,
+                nbf: jiff::Timestamp::now().as_second(),
+                iat: jiff::Timestamp::now().as_second(),
                 jti: "token123".to_string(),
                 scope: "read write".to_string(),
                 typ: "access".to_string(),

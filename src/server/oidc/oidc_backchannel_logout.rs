@@ -487,7 +487,7 @@ impl BackChannelLogoutManager {
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
         // Create proper logout token claims according to OIDC Back-Channel Logout spec
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         // Build events claim with standard logout event
         let mut events = serde_json::json!({

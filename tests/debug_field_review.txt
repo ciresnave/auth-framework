@@ -1091,6 +1091,7 @@ src/protocols/tacacs.rs:AuthenReplyBody:data | TACACS+ server message text shown
 src/protocols/tacacs.rs:AuthorReplyBody:data | TACACS+ server message text shown to the user
 src/protocols/ws_security.rs:BinarySecurityToken:value | base64 X.509 certificate: public
 src/protocols/ws_security.rs:KeyInfo:key_value | public key material
+src/protocols/ws_security.rs:WsSecurityConfig:timestamp_ttl | a lifetime (`SignedDuration`): configuration, not a credential
 src/sdks/mod.rs:SdkGenerationError:<tuple> | error message text: diagnostic, not a credential
 src/security/enhanced_crypto.rs:EnhancedEncryptedData:data | ciphertext
 src/security/secure_jwt.rs:SecureJwtValidator:config | SecureJwtConfig has a redacting Debug (redacting_debug!, tested in utils::redact), so printing the config prints no secret

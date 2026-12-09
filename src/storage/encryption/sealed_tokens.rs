@@ -60,7 +60,7 @@ pub(super) fn storage_err(message: impl Into<String>) -> AuthError {
 static LAST_LEGACY_WARN: AtomicI64 = AtomicI64::new(0);
 
 pub(super) fn warn_legacy_row_once_a_minute() {
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let last = LAST_LEGACY_WARN.load(Ordering::Relaxed);
     if now - last >= 60
         && LAST_LEGACY_WARN

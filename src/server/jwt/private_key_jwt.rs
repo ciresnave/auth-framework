@@ -972,7 +972,7 @@ impl PrivateKeyJwtManager {
         config: &ClientJwtConfig,
         errors: &mut Vec<String>,
     ) {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let skew = config.clock_skew.num_seconds();
 
         // Check expiration
@@ -1223,7 +1223,7 @@ mod tests {
 
     /// Claims for an assertion by `client`, addressed to the token endpoint.
     fn claims(client: &str, jti: &str) -> Value {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         json!({
             "iss": client, "sub": client, "aud": TOKEN_ENDPOINT, "jti": jti,
             "exp": now + 120, "iat": now, "nbf": now
@@ -1548,7 +1548,7 @@ mod tests {
 
     #[tokio::test]
     async fn expired_not_yet_valid_and_overlong_assertions_are_rejected() {
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         assert_claim_rejected(
             |c| {
                 c["exp"] = json!(now - 3600);
@@ -1648,7 +1648,7 @@ mod tests {
         let key = p256_key();
         let manager = registered("c", &key).await;
         let mut too_long = claims("c", "kept");
-        too_long["exp"] = json!(Utc::now().timestamp() + 86_400);
+        too_long["exp"] = json!(jiff::Timestamp::now().as_second() + 86_400);
         assert_rejected(
             &manager,
             &sign(&key, Algorithm::ES256, &too_long),
@@ -1950,7 +1950,7 @@ mod tests {
         let config = ClientJwtConfig::default();
         let mut errors = Vec::new();
 
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
 
         // Test expired JWT
         let expired_claims = PrivateKeyJwtClaims {
@@ -2199,7 +2199,7 @@ mod tests {
         wrong_aud["aud"] = json!("https://evil.example/token");
         assert!(reasons(wrong_aud).await.contains("audience"));
         let mut expired = claims("c", "r2");
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         expired["exp"] = json!(now - 3600);
         expired["iat"] = json!(now - 3700);
         expired["nbf"] = json!(now - 3700);
@@ -2666,7 +2666,7 @@ mod tests {
     async fn iat_is_optional_and_expiry_is_then_bounded_directly() {
         let key = p256_key();
         let manager = registered("c", &key).await;
-        let now = Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let without_iat = |jti: &str, exp: i64| {
             let mut c = claims("c", jti);
             c.as_object_mut().unwrap().remove("iat");

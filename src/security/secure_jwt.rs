@@ -743,7 +743,7 @@ mod tests {
     }
 
     fn valid_claims() -> SecureJwtClaims {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         SecureJwtClaims {
             sub: "user123".to_string(),
             iss: "auth-framework".to_string(),
@@ -854,7 +854,7 @@ mod tests {
     fn test_validate_rejects_expired_token() {
         let config = test_config();
         let mut claims = valid_claims();
-        claims.exp = chrono::Utc::now().timestamp() - 3600;
+        claims.exp = jiff::Timestamp::now().as_second() - 3600;
         claims.iat = claims.exp - 600;
         let token = issue_token(&config, &claims);
         let validator = SecureJwtValidator::new(config).unwrap();
@@ -936,7 +936,7 @@ mod tests {
         let mut config = test_config();
         config.max_token_lifetime = Duration::from_secs(300);
         let mut claims = valid_claims();
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         claims.iat = now;
         claims.exp = now + 600; // 10 min > 5 min max
         let token = issue_token(&config, &claims);

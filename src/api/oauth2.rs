@@ -1378,7 +1378,7 @@ pub async fn revoke(
         .token_manager()
         .validate_jwt_token(&req.token)
     {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let remaining_secs = (claims.exp - now + 60).max(60) as u64;
         let jti_key = format!("revoked_token:{}", claims.jti);
         revoked_subject = Some(claims.sub.clone());
@@ -1500,7 +1500,7 @@ pub async fn userinfo(
             None
         },
         picture: user_profile.picture.clone(),
-        updated_at: Some(chrono::Utc::now().timestamp()),
+        updated_at: Some(jiff::Timestamp::now().as_second()),
     };
 
     tracing::info!("OAuth2 UserInfo requested for user: {}", claims.sub);
@@ -1715,7 +1715,7 @@ pub async fn end_session(
                 &format!("revoked_token:{}", claims.jti),
                 b"revoked",
                 Some(std::time::Duration::from_secs(
-                    (claims.exp - chrono::Utc::now().timestamp()).max(60) as u64,
+                    (claims.exp - jiff::Timestamp::now().as_second()).max(60) as u64,
                 )),
             )
             .await

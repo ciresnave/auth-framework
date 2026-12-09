@@ -68,7 +68,7 @@ pub async fn blacklist_ip_endpoint(
     {
         if let Ok(mut stats) = SECURITY_STATS.write() {
             stats.blocked_requests += 1;
-            stats.last_updated = Some(chrono::Utc::now().timestamp());
+            stats.last_updated = Some(jiff::Timestamp::now().as_second());
         }
     }
 
@@ -102,7 +102,7 @@ pub async fn unblock_ip_endpoint(
         // Update security stats
         {
             if let Ok(mut stats) = SECURITY_STATS.write() {
-                stats.last_updated = Some(chrono::Utc::now().timestamp());
+                stats.last_updated = Some(jiff::Timestamp::now().as_second());
             }
         }
 
@@ -148,7 +148,7 @@ pub fn is_ip_blacklisted(ip: &IpAddr) -> bool {
 pub fn increment_failed_auth() {
     if let Ok(mut stats) = SECURITY_STATS.write() {
         stats.failed_auth_attempts += 1;
-        stats.last_updated = Some(chrono::Utc::now().timestamp());
+        stats.last_updated = Some(jiff::Timestamp::now().as_second());
     }
 }
 
@@ -156,6 +156,6 @@ pub fn increment_failed_auth() {
 pub fn increment_suspicious_activity() {
     if let Ok(mut stats) = SECURITY_STATS.write() {
         stats.suspicious_activity += 1;
-        stats.last_updated = Some(chrono::Utc::now().timestamp());
+        stats.last_updated = Some(jiff::Timestamp::now().as_second());
     }
 }

@@ -517,7 +517,7 @@ pub(crate) mod tests {
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let header = json!({"typ": "dpop+jwt", "alg": "ES256", "jwk": serde_json::to_value(&named.jwk).unwrap()});
         let claims =
-            json!({"jti": jti, "htm": htm, "htu": htu, "iat": chrono::Utc::now().timestamp()});
+            json!({"jti": jti, "htm": htm, "htu": htu, "iat": jiff::Timestamp::now().as_second()});
         let si = format!(
             "{}.{}",
             b64.encode(header.to_string()),
@@ -725,7 +725,7 @@ pub(crate) mod tests {
         });
         let header = json!({
             "alg": "ES256", "typ": "gnap-binding-jws", "htm": "POST", "uri": GRANT,
-            "created": chrono::Utc::now().timestamp()
+            "created": jiff::Timestamp::now().as_second()
         });
         let si = format!(
             "{}.{}",

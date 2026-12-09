@@ -459,7 +459,7 @@ async fn authenticator_step_up(
             "Too many failed attempts. Please try again later.",
         ));
     }
-    let now = chrono::Utc::now().timestamp() as u64;
+    let now = jiff::Timestamp::now().as_second() as u64;
     let valid = code.len() == 6
         && code.chars().all(|c| c.is_ascii_digit())
         && super::mfa::verify_totp_code(code, &secret, now);
@@ -819,7 +819,7 @@ pub async fn logout(
                 let revocation_key = format!("revoked_token:{}", claims.jti);
                 // as long as the token could still be presented
                 let ttl = std::time::Duration::from_secs(
-                    (claims.exp - chrono::Utc::now().timestamp()).max(60) as u64,
+                    (claims.exp - jiff::Timestamp::now().as_second()).max(60) as u64,
                 );
                 if let Err(e) = state
                     .auth_framework

@@ -319,7 +319,7 @@ impl TotpManager {
             None => return Ok(false),
         };
 
-        let now = chrono::Utc::now().timestamp() as u64;
+        let now = jiff::Timestamp::now().as_second() as u64;
         const STEP: u64 = 30;
         const DIGITS: u32 = 6;
         let mut matched_step: Option<u64> = None;

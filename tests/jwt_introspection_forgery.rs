@@ -12,7 +12,7 @@ use std::collections::HashMap;
 const OLD_FIXED_KEY: &[u8] = b"introspection_jwt_secret_key_change_in_production";
 
 fn forged_active_response(config: &JwtIntrospectionConfig, key: &[u8]) -> String {
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let claims = serde_json::json!({
         "iss": config.issuer,
         "aud": config.default_audience,

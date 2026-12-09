@@ -48,7 +48,7 @@ pub async fn migrate_sqlite_to_storage<T: AuthStorage + ?Sized>(
     source: &SqlitePool,
     target: &T,
 ) -> Result<MigrationReport> {
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let mut report = MigrationReport::default();
 
     let mut after = String::new();

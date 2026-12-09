@@ -609,7 +609,7 @@ pub async fn webauthn_registration_init(
         "challenge": challenge,
         "user_id": target_user_id,
         "caller_id": caller.user_id,
-        "timestamp": chrono::Utc::now().timestamp()
+        "timestamp": jiff::Timestamp::now().as_second()
     });
     if let Err(e) = storage
         .store_kv(
@@ -785,7 +785,7 @@ pub async fn webauthn_registration_complete(
         "credential_id": request.credential_id,
         "credential_public_key": request.credential_public_key,
         "user_id": user_id,
-        "registered_at": chrono::Utc::now().timestamp(),
+        "registered_at": jiff::Timestamp::now().as_second(),
         "sign_count": 0u64
     });
     if let Err(e) = storage
@@ -883,7 +883,7 @@ pub async fn webauthn_authentication_init(
     let session_data = serde_json::json!({
         "challenge": challenge,
         "username": request.username,
-        "timestamp": chrono::Utc::now().timestamp()
+        "timestamp": jiff::Timestamp::now().as_second()
     });
     let _ = storage
         .store_kv(

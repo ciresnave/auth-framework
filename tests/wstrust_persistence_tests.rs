@@ -165,7 +165,7 @@ async fn an_id_that_is_not_a_generated_token_id_never_reaches_the_store() {
 async fn a_token_that_cannot_be_stored_is_not_handed_out() {
     let storage = Arc::new(MemoryStorage::new());
     let config = StsConfig {
-        default_token_lifetime: chrono::Duration::zero(),
+        default_token_lifetime: jiff::SignedDuration::ZERO,
         ..StsConfig::default()
     };
     let dyn_storage: Arc<dyn AuthStorage> = storage.clone();
