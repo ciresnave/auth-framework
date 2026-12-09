@@ -240,6 +240,9 @@ pub(crate) async fn validate_access_jwt_with(
     } else {
         token_manager.validate_jwt_token(token)?
     };
+    if claims.is_refresh_token() {
+        return Err(rejected("A refresh token is not an access token"));
+    }
     match storage
         .get_kv(&format!("revoked_token:{}", claims.jti))
         .await

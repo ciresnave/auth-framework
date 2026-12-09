@@ -46,6 +46,13 @@ pub struct ApiState {
     pub rate_limiter: Arc<DistributedRateLimiter>,
     #[cfg(feature = "enhanced-rbac")]
     pub authorization_service: Arc<crate::authorization_enhanced::AuthorizationService>,
+    /// Peer addresses of reverse proxies whose `X-Forwarded-For` the rate limiter may
+    /// believe. Empty by default: the connection's peer address is the client.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
+    /// Delivers email-verification tokens to the address being verified. When `None`,
+    /// verification tokens are generated but nobody can receive them, so email
+    /// verification cannot complete (see [`email_verification`]).
+    pub email_verification_sender: Option<Arc<dyn email_verification::EmailVerificationSender>>,
 }
 
 impl ApiState {
@@ -67,7 +74,19 @@ impl ApiState {
             authorization_service: Arc::new(
                 crate::authorization_enhanced::AuthorizationService::new().await?,
             ),
+            trusted_proxies: Vec::new(),
+            email_verification_sender: None,
         })
+    }
+
+    /// Install the channel that delivers email-verification tokens to the address
+    /// being verified (typically an SMTP or transactional-email integration).
+    pub fn with_email_verification_sender(
+        mut self,
+        sender: Arc<dyn email_verification::EmailVerificationSender>,
+    ) -> Self {
+        self.email_verification_sender = Some(sender);
+        self
     }
 
     /// Build an [`ApiState`] with a pre-constructed authorization service.
@@ -86,6 +105,8 @@ impl ApiState {
             auth_framework,
             rate_limiter,
             authorization_service,
+            trusted_proxies: Vec::new(),
+            email_verification_sender: None,
         }
     }
 }
@@ -110,6 +131,13 @@ pub async fn validate_api_token(
     let token_obj = auth_framework
         .token_manager()
         .validate_session_jwt_token(token)?;
+
+    // A refresh token is only good at /auth/refresh, never as an access token.
+    if token_obj.is_refresh_token() {
+        return Err(AuthError::Unauthorized(
+            "A refresh token cannot be used as an access token".to_string(),
+        ));
+    }
 
     // Check whether this token has been explicitly revoked (e.g. via logout)
     let revocation_key = format!("revoked_token:{}", token_obj.jti);

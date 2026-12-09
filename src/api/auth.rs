@@ -135,11 +135,11 @@ async fn build_login_response(
     };
 
     let refresh_token_lifetime = state.auth_framework.config().refresh_token_lifetime;
-    let refresh_token = match state.auth_framework.token_manager().create_jwt_token(
-        user_id,
-        vec!["refresh".to_string()],
-        Some(refresh_token_lifetime),
-    ) {
+    let refresh_token = match state
+        .auth_framework
+        .token_manager()
+        .create_refresh_jwt_token(user_id, Some(refresh_token_lifetime))
+    {
         Ok(jwt) => jwt,
         Err(e) => {
             tracing::error!("Failed to create refresh token: {}", e);
@@ -705,8 +705,9 @@ pub async fn refresh_token(
         .validate_jwt_token(&req.refresh_token)
     {
         Ok(claims) => {
-            // Check if this is actually a refresh token
-            if !claims.scope.contains("refresh") {
+            // Only a token minted as a refresh token qualifies. The scope string is
+            // not consulted: scopes can be requested by OAuth clients.
+            if !claims.is_refresh_token() {
                 return ApiResponse::error_typed(
                     "INVALID_TOKEN",
                     "Expected a refresh token, but received an access token",
