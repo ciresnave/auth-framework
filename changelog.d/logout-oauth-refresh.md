@@ -3,3 +3,6 @@
 
 **`OAuth2Server` ends a refresh chain on reuse.** Presenting an already-rotated refresh token again now
 revokes every token in that chain, as `/oauth/token` does.
+
+**`/oauth/revoke` and simultaneous redemptions end the whole chain.** Revoking an already-rotated refresh token
+now ends its chain, and so does losing a simultaneous redemption of a token issued by an older release.
