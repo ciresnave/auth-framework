@@ -599,7 +599,7 @@ mod tests {
             super::parse_json_user_assignment("u", &value)
         };
         let good = parse("expires_at = 2030-01-01T00:00:00Z").unwrap();
-        assert_eq!(good.expiration.unwrap().timestamp(), 1_893_456_000);
+        assert_eq!(good.expiration.unwrap().as_second(), 1_893_456_000);
         // No offset: the instant is unknown, so it stays an error.
         assert!(parse("expires_at = 2030-01-01T00:00:00").is_err());
     }
