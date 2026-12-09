@@ -132,3 +132,49 @@ async fn simultaneous_redemptions_of_one_refresh_token_succeed_once() {
         assert_eq!(ok, 1, "round {round}: {ok} redemptions succeeded");
     }
 }
+
+async fn issue(server: &OAuth2Server) -> String {
+    let (code, verifier) = code(server).await;
+    server
+        .token_exchange(code_request(&code, &verifier))
+        .await
+        .unwrap()
+        .refresh_token
+        .expect("a refresh token is issued")
+}
+
+async fn rotate(server: &OAuth2Server, refresh: &str) -> Option<String> {
+    server
+        .token_exchange(TokenRequest {
+            grant_type: "refresh_token".to_string(),
+            client_id: Some("pub-1".to_string()),
+            refresh_token: Some(refresh.to_string()),
+            ..Default::default()
+        })
+        .await
+        .ok()
+        .and_then(|r| r.refresh_token)
+}
+
+/// RFC 9700 section 4.14.2: a spent refresh token presented again ends the chain it started.
+#[tokio::test]
+async fn presenting_a_spent_refresh_token_ends_the_whole_chain() {
+    let server = server().await;
+    let first = issue(&server).await;
+    let other = issue(&server).await;
+    let second = rotate(&server, &first).await.expect("first rotation");
+    let third = rotate(&server, &second).await.expect("second rotation");
+
+    assert!(
+        rotate(&server, &first).await.is_none(),
+        "spent token refused"
+    );
+    assert!(
+        rotate(&server, &third).await.is_none(),
+        "the newest token of the chain is refused too"
+    );
+    assert!(
+        rotate(&server, &other).await.is_some(),
+        "another chain is untouched"
+    );
+}
