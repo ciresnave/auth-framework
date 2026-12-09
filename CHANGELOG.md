@@ -5,6 +5,14 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc99] - 2026-12-08
+
+### Changed
+
+- Pushed authorization requests, registration (username and email) and MFA attempts are recorded with `store_kv_if_absent`; a storage backend must implement it atomically.
+- MFA completion signs in the user of the stored challenge and limits attempts per challenge and per account.
+- Bearer JWT checks in the integrations and authentication paths consult the revocation list. New: `AuthFramework::validate_access_jwt`.
+
 ## [0.5.0-rc98] - 2026-12-08
 
 ### Changed

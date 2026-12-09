@@ -521,12 +521,14 @@ impl AuthFramework {
 
         // The "jwt" method authenticates a user's own session: a token issued to an OAuth client
         // is refused there.
-        let validated = if auth_method == "jwt" {
-            self.token_manager.validate_session_jwt_token(token)
-        } else {
-            self.token_manager.validate_jwt_token(token)
-        };
-        match validated {
+        match crate::auth::validate_access_jwt_with(
+            &self.token_manager,
+            self.storage.as_ref(),
+            token,
+            auth_method == "jwt",
+        )
+        .await
+        {
             Ok(claims) => {
                 // A token issued before the account's credentials were reset, or for a
                 // deactivated account, is refused.

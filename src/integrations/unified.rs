@@ -154,10 +154,13 @@ impl UnifiedAuthValidator {
     /// ```
     pub async fn validate_token(&self, token: &str) -> Result<ProviderProfile, AuthError> {
         // Validate JWT token string and extract claims
-        let jwt_claims = self
-            .auth_framework
-            .token_manager()
-            .validate_jwt_token(token)?;
+        let jwt_claims = crate::auth::validate_access_jwt_with(
+            self.auth_framework.token_manager(),
+            self.auth_framework.storage().as_ref(),
+            token,
+            false,
+        )
+        .await?;
 
         // Get user profile using the user_id from JWT claims
         let user_profile = self
