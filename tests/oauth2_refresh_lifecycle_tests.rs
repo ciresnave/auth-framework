@@ -168,6 +168,103 @@ mod refresh_lifecycle_tests {
         redeem(&state, &other).await.unwrap();
     }
 
+    async fn log_out(state: &ApiState, token: &str) {
+        let response = auth_framework::api::auth::logout(
+            State(state.clone()),
+            axum::http::HeaderMap::new(),
+            Json(auth_framework::api::auth::LogoutRequest {
+                refresh_token: Some(token.to_string()),
+            }),
+        )
+        .await;
+        assert!(response.success);
+    }
+
+    #[tokio::test]
+    async fn logout_ends_the_chain_of_the_token_it_is_given() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let rotated = redeem(&state, &issue(&state, &user_id).await)
+            .await
+            .unwrap();
+        let other = issue(&state, &user_id).await;
+        log_out(&state, &rotated).await;
+        assert_eq!(redeem(&state, &rotated).await, Err("invalid_grant".into()));
+        redeem(&state, &other).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn logout_ends_a_record_without_a_chain_id() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let token = issue(&state, &user_id).await;
+        log_out(&state, &token).await;
+        assert_eq!(redeem(&state, &token).await, Err("invalid_grant".into()));
+    }
+
+    #[tokio::test]
+    async fn logout_with_an_already_rotated_token_ends_its_successor() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let first = issue(&state, &user_id).await;
+        let second = redeem(&state, &first).await.unwrap();
+        log_out(&state, &first).await;
+        assert_eq!(redeem(&state, &second).await, Err("invalid_grant".into()));
+    }
+
+    /// The state the loser of two simultaneous redemptions sees: the record is still readable
+    /// but the winner has already claimed it, naming the chain its rotated token belongs to.
+    #[tokio::test]
+    async fn losing_the_claim_ends_the_winners_chain() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let spent = issue(&state, &user_id).await;
+        let successor = uuid::Uuid::new_v4().simple().to_string();
+        put(
+            &state,
+            &format!("oauth2_refresh_token:{successor}"),
+            serde_json::json!({"user_id": user_id, "client_id": CLIENT, "scopes": "openid",
+                               "family_id": "winner-chain"}),
+        )
+        .await;
+        state
+            .auth_framework
+            .storage()
+            .store_kv(
+                &format!("oauth2_refresh_consumed:{spent}"),
+                b"winner-chain",
+                Some(std::time::Duration::from_secs(3600)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(redeem(&state, &spent).await, Err("invalid_grant".into()));
+        assert_eq!(
+            redeem(&state, &successor).await,
+            Err("invalid_grant".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn revoking_an_already_rotated_token_ends_its_successor() {
+        let state = state().await;
+        let user_id = user(&state).await;
+        let first = issue(&state, &user_id).await;
+        let second = redeem(&state, &first).await.unwrap();
+        let response = auth_framework::api::oauth2::revoke(
+            State(state.clone()),
+            axum::http::HeaderMap::new(),
+            Json(auth_framework::api::oauth2::RevokeRequest {
+                token: first,
+                token_type_hint: Some("refresh_token".to_string()),
+                client_id: Some(CLIENT.to_string()),
+                client_secret: None,
+            }),
+        )
+        .await;
+        assert!(response.success);
+        assert_eq!(redeem(&state, &second).await, Err("invalid_grant".into()));
+    }
+
     #[tokio::test]
     async fn an_untouched_account_keeps_refreshing() {
         let state = state().await;
