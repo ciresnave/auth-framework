@@ -76,7 +76,7 @@ pub struct TenantMetadata {
     pub description: Option<String>,
 
     /// When the tenant was created
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
 
     /// Custom attributes for the tenant
     pub attributes: std::collections::HashMap<String, serde_json::Value>,
@@ -88,7 +88,7 @@ impl TenantMetadata {
         Self {
             name: name.into(),
             description: None,
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
             attributes: std::collections::HashMap::new(),
         }
     }
@@ -156,6 +156,17 @@ impl TenantContext {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tenant_creation_time_is_a_jiff_timestamp_and_old_records_load() {
+        let created: jiff::Timestamp = super::TenantMetadata::new("a").created_at;
+        assert!(created.as_second() > 0);
+        let old: super::TenantMetadata = serde_json::from_str(
+            r#"{"name":"a","description":null,"created_at":"2026-01-02T03:04:05.123456789Z","attributes":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.created_at.as_nanosecond(), 1_767_323_045_123_456_789);
+    }
+
     use super::*;
 
     #[test]
