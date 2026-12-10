@@ -5,7 +5,7 @@
 //! as defined in RFC 9701.
 
 use crate::errors::{AuthError, Result};
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -203,15 +203,15 @@ impl JwtIntrospectionManager {
         audience: Option<Vec<String>>,
         token_jti: Option<String>,
     ) -> Result<String> {
-        let now = Utc::now();
-        let exp = now + Duration::seconds(self.config.response_expiration);
+        let now = Timestamp::now();
+        let exp = now + SignedDuration::from_secs(self.config.response_expiration);
 
         let claims = JwtIntrospectionClaims {
             iss: self.config.issuer.clone(),
             aud: audience.unwrap_or_else(|| self.config.default_audience.clone()),
             jti: token_jti.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-            iat: now.timestamp(),
-            exp: exp.timestamp(),
+            iat: now.as_second(),
+            exp: exp.as_second(),
             sub: basic_response.sub,
             client_id: basic_response.client_id,
             active: basic_response.active,
