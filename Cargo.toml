@@ -59,7 +59,7 @@
   readme        = "README.md"
   repository    = "https://github.com/ciresnave/auth-framework"
   rust-version  = "1.95"
-  version       = "0.6.0-rc357"
+  version       = "0.6.0-rc358"
 
 [workspace]
   # auth-storage-sqlite shares this crate's Cargo.lock/resolution so it
@@ -342,7 +342,7 @@
   tar    = "0.4.45"
 
   # SMTP delivery for alert and MFA email (opt-in: the `smtp` feature)
-  lettre = { version = "0.11", default-features = false, optional = true, features = [
+  lettre = { version = "0.11.26", default-features = false, optional = true, features = [
     "builder",
     "hostname",
     "pool",

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 0.6.0-rc358 -- **Require `lettre` 0.11.26 or later.** Fixes RUSTSEC-2026-0665 through RUSTSEC-2026-0669 in the SMTP dependency (the `smtp` feature). The manifest minimum is raised so that downstream builds get the fix too.
 - 0.6.0-rc357 -- **Tighten user deletion.**
 - 0.6.0-rc356 -- **Breaking: `AuthFramework::use_key_store` requires a refresh interval above zero and under ten minutes.** Other values return a configuration error; `use_key_store_with_max_staleness` takes another bound. A `KeyRing` signs, verifies and publishes only within its staleness bound. `POST /admin/users` treats the requested roles and active state as part of creating the account.
 - 0.6.0-rc355 -- **`POST /auth/logout` accepts an OAuth2 refresh token.** When `refresh_token` in the body is one issued by `/oauth/token`, logout now ends its refresh chain. It answers `server_error` if storage cannot record that. **`OAuth2Server` ends a refresh chain on reuse.** Presenting an already-rotated refresh token again now revokes every token in that chain, as `/oauth/token` does. **`/oauth/revoke` and simultaneous redemptions end the whole chain.** Revoking an already-rotated refresh token now ends its chain, and so does losing a simultaneous redemption of a token issued by an older release. `OAuth2Server::revoke_token` does the same, and only for the client the token was issued to.
