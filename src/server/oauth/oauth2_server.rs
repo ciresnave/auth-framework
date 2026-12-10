@@ -752,6 +752,11 @@ impl OAuth2Server {
             .ok_or_else(|| AuthError::auth_method("oauth2", "Invalid refresh token"))?;
 
         if !stored_token.is_valid() {
+            // A spent token presented again by its client ends the whole chain
+            // (RFC 9700 section 4.14.2).
+            if stored_token.is_revoked && stored_token.client_id == client_id {
+                storage.revoke_refresh_chain(&refresh_token_id);
+            }
             return Err(AuthError::auth_method(
                 "oauth2",
                 "Refresh token is expired or revoked",
@@ -784,8 +789,6 @@ impl OAuth2Server {
             .await?;
 
         // Generate new refresh token
-        storage.revoke_refresh_token(&refresh_token_id).await?; // Revoke old token
-
         let new_refresh_token = RefreshToken::new(
             stored_token.client_id.clone(),
             stored_token.user_id.clone(),
@@ -793,7 +796,10 @@ impl OAuth2Server {
             self.config.refresh_token_lifetime,
         );
 
-        let new_refresh_token_id = storage.store_refresh_token(new_refresh_token).await?;
+        // Revokes the old token and links the new one to its chain.
+        let new_refresh_token_id = storage
+            .rotate_refresh_token(&refresh_token_id, new_refresh_token)
+            .await?;
 
         Ok(TokenResponse {
             access_token: access_token.access_token,
@@ -1071,8 +1077,12 @@ impl OAuth2Server {
             return Err(AuthError::auth_method("oauth2", "Invalid client"));
         }
 
-        // Try to revoke as refresh token first
-        if storage.validate_refresh_token(token).await? {
+        // Try to revoke as refresh token first. A spent token still names its chain, so it is
+        // looked up whether or not it is still valid. Only its own client may revoke it.
+        if let Some(stored) = storage.get_refresh_token(token).await?
+            && stored.client_id == client_id
+        {
+            storage.revoke_refresh_chain(token);
             return storage.revoke_refresh_token(token).await;
         }
 

@@ -225,6 +225,9 @@ impl EnhancedClientCredentials {
 #[derive(Clone)]
 pub struct EnhancedTokenStorage {
     refresh_tokens: HashMap<String, RefreshToken>,
+    /// Refresh-token id to the id of the first token of its rotation chain. Only tokens that
+    /// have been rotated, or were issued by a rotation, have an entry.
+    refresh_chains: HashMap<String, String>,
     authorization_codes: HashMap<String, EnhancedAuthorizationCode>,
     // sec012: public - EnhancedTokenStorage has a hand-written Debug that prints only the number of entries, never a credential.
     client_credentials: HashMap<String, EnhancedClientCredentials>,
@@ -248,6 +251,7 @@ impl EnhancedTokenStorage {
     pub fn new() -> Self {
         Self {
             refresh_tokens: HashMap::new(),
+            refresh_chains: HashMap::new(),
             authorization_codes: HashMap::new(),
             client_credentials: HashMap::new(),
             users: HashMap::new(),
@@ -279,6 +283,36 @@ impl EnhancedTokenStorage {
                 Ok(true)
             }
             None => Ok(false),
+        }
+    }
+
+    /// Revoke `spent_id` and store `next` as its successor in the same chain.
+    pub(crate) async fn rotate_refresh_token(
+        &mut self,
+        spent_id: &str,
+        next: RefreshToken,
+    ) -> Result<String> {
+        self.revoke_refresh_token(spent_id).await?;
+        let chain = self
+            .refresh_chains
+            .entry(spent_id.to_string())
+            .or_insert_with(|| spent_id.to_string())
+            .clone();
+        self.refresh_chains.insert(next.token_id.clone(), chain);
+        self.store_refresh_token(next).await
+    }
+
+    /// Revoke every token in the rotation chain that `token_id` belongs to.
+    pub(crate) fn revoke_refresh_chain(&mut self, token_id: &str) {
+        let Some(chain) = self.refresh_chains.get(token_id) else {
+            return;
+        };
+        for (id, member) in &self.refresh_chains {
+            if member == chain
+                && let Some(token) = self.refresh_tokens.get_mut(id)
+            {
+                token.revoke();
+            }
         }
     }
 
@@ -353,8 +387,21 @@ impl EnhancedTokenStorage {
     pub async fn cleanup_expired_tokens(&mut self) -> Result<usize> {
         let initial_count = self.refresh_tokens.len() + self.authorization_codes.len();
 
-        // Remove expired refresh tokens
-        self.refresh_tokens.retain(|_, token| token.is_valid());
+        // Remove expired and revoked refresh tokens, but keep a spent one while its chain is
+        // still live: presenting it again has to end that chain.
+        let live_chains: std::collections::HashSet<&String> = self
+            .refresh_tokens
+            .values()
+            .filter(|token| token.is_valid())
+            .filter_map(|token| self.refresh_chains.get(&token.token_id))
+            .collect();
+        let chains = &self.refresh_chains;
+        self.refresh_tokens.retain(|id, token| {
+            token.is_valid()
+                || (!token.is_expired() && chains.get(id).is_some_and(|c| live_chains.contains(c)))
+        });
+        let kept = &self.refresh_tokens;
+        self.refresh_chains.retain(|id, _| kept.contains_key(id));
 
         // Remove expired authorization codes
         self.authorization_codes.retain(|_, code| code.is_valid());
@@ -430,5 +477,34 @@ pub struct UserPermissions {
 impl Default for EnhancedTokenStorage {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod refresh_chain_tests {
+    use super::*;
+
+    fn token() -> RefreshToken {
+        RefreshToken::new(
+            "c".into(),
+            "u".into(),
+            vec![],
+            std::time::Duration::from_secs(60),
+        )
+    }
+
+    #[tokio::test]
+    async fn cleanup_keeps_a_spent_token_only_while_its_chain_is_live() {
+        let mut storage = EnhancedTokenStorage::new();
+        let first = storage.store_refresh_token(token()).await.unwrap();
+        let second = storage.rotate_refresh_token(&first, token()).await.unwrap();
+
+        assert_eq!(storage.cleanup_expired_tokens().await.unwrap(), 0);
+        storage.revoke_refresh_chain(&first);
+        assert!(!storage.validate_refresh_token(&second).await.unwrap());
+
+        assert_eq!(storage.cleanup_expired_tokens().await.unwrap(), 2);
+        assert!(storage.refresh_chains.is_empty());
     }
 }
