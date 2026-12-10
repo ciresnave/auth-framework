@@ -50,7 +50,7 @@ pub struct X509CertificateInfo {
 }
 
 /// Converts a certificate time to a [`jiff::Timestamp`], clamping times outside its range.
-fn certificate_time(seconds: i64) -> jiff::Timestamp {
+pub(crate) fn certificate_time(seconds: i64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(seconds).unwrap_or(if seconds < 0 {
         jiff::Timestamp::MIN
     } else {
