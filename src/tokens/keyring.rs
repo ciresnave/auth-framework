@@ -135,7 +135,7 @@ async fn asymmetric_entry(
     }))
 }
 
-const DEFAULT_MAX_STALENESS: Duration = Duration::from_secs(600);
+pub(crate) const DEFAULT_MAX_STALENESS: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 struct Snapshot {
@@ -171,7 +171,8 @@ impl KeyRing {
         Ok(ring)
     }
 
-    /// Refuse to verify once the snapshot is older than `max` (default ten minutes).
+    /// Refuse to sign, verify or publish once the snapshot is older than `max` (default ten
+    /// minutes).
     pub fn with_max_staleness(mut self, max: Duration) -> Self {
         self.max_staleness = max;
         self
@@ -260,12 +261,20 @@ impl KeyRing {
         Ok(())
     }
 
-    /// The key to sign with now: its id and secret.
+    fn require_fresh(&self, snap: &Snapshot) -> Result<()> {
+        match snap.loaded {
+            Some(at) if at.elapsed() <= self.max_staleness => Ok(()),
+            _ => Err(AuthError::crypto("the key ring is stale: refresh it")),
+        }
+    }
+
+    /// The key to sign with now: its id and secret; refused for a stale snapshot.
     pub(super) fn signing_key(&self) -> Result<(String, RingKey)> {
         let snap = self
             .inner
             .read()
             .map_err(|_| AuthError::internal("key ring lock poisoned"))?;
+        self.require_fresh(&snap)?;
         snap.signing
             .clone()
             .ok_or_else(|| AuthError::crypto("the key ring has no active signing key"))
@@ -278,10 +287,7 @@ impl KeyRing {
             .inner
             .read()
             .map_err(|_| AuthError::internal("key ring lock poisoned"))?;
-        match snap.loaded {
-            Some(at) if at.elapsed() <= self.max_staleness => {}
-            _ => return Err(AuthError::crypto("the key ring is stale: refresh it")),
-        }
+        self.require_fresh(&snap)?;
         snap.verify
             .get(kid)
             .cloned()
@@ -297,10 +303,7 @@ impl KeyRing {
             .inner
             .read()
             .map_err(|_| AuthError::internal("key ring lock poisoned"))?;
-        match snap.loaded {
-            Some(at) if at.elapsed() <= self.max_staleness => {}
-            _ => return Err(AuthError::crypto("the key ring is stale: refresh it")),
-        }
+        self.require_fresh(&snap)?;
         let mut keys: Vec<crate::keys::PublicJwk> = snap
             .verify
             .values()
@@ -509,11 +512,26 @@ mod tests {
             .await
             .unwrap()
             .with_max_staleness(Duration::ZERO);
-        let m = TokenManager::new_hmac(b"x-configured-secret-0000000000000", "iss", "aud")
-            .with_keyring(ring);
-        let t = token(&m);
+        let fresh = ring.clone().with_max_staleness(Duration::from_secs(600));
+        let m = TokenManager::new_hmac(b"x-configured-secret-0000000000000", "iss", "aud");
+        let t = token(&m.clone().with_keyring(fresh));
         std::thread::sleep(Duration::from_millis(5));
-        assert!(m.validate_jwt_token(&t).is_err());
+        assert!(m.with_keyring(ring).validate_jwt_token(&t).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_stale_snapshot_refuses_to_sign() {
+        let s = store_with("k1").await;
+        let ring = KeyRing::load(&s)
+            .await
+            .unwrap()
+            .with_max_staleness(Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(ring.signing_key().is_err());
+        ring.clone()
+            .with_max_staleness(Duration::from_secs(600))
+            .signing_key()
+            .unwrap();
     }
 
     #[tokio::test]

@@ -329,24 +329,39 @@ pub async fn create_user(
                         .await
                     {
                         Ok(user_id) => {
+                            let mut applied = Ok(());
                             if !(req.roles.is_empty()
                                 || req.roles.len() == 1 && req.roles[0] == "user")
-                                && let Err(e) = state
+                            {
+                                applied = state
                                     .auth_framework
                                     .update_user_roles(&user_id, &req.roles)
-                                    .await
-                            {
-                                tracing::warn!(
-                                    "Failed to set roles for new user {}: {}",
-                                    user_id,
-                                    e
-                                );
+                                    .await;
                             }
-                            if !req.active
-                                && let Err(e) =
-                                    state.auth_framework.set_user_active(&user_id, false).await
-                            {
-                                tracing::warn!("Failed to deactivate new user {}: {}", user_id, e);
+                            if applied.is_ok() && !req.active {
+                                applied =
+                                    state.auth_framework.set_user_active(&user_id, false).await;
+                            }
+                            // The account must not exist with settings other than the ones
+                            // asked for: remove it, and never report success.
+                            if let Err(e) = applied {
+                                tracing::error!("Failed to configure new user {}: {}", user_id, e);
+                                if let Err(rollback) =
+                                    state.auth_framework.delete_user_by_id(&user_id).await
+                                {
+                                    tracing::error!(
+                                        "Failed to remove partly created user {}: {}",
+                                        user_id,
+                                        rollback
+                                    );
+                                    return ApiResponse::<UserListItem>::error_typed(
+                                        "SERVER_ERROR",
+                                        format!(
+                                            "User {user_id} was created without the requested roles or active state and could not be removed"
+                                        ),
+                                    );
+                                }
+                                return ApiResponse::<UserListItem>::internal_error_typed();
                             }
                             let new_user = UserListItem {
                                 id: user_id.clone(),
