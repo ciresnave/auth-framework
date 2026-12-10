@@ -1,0 +1,1 @@
+**Breaking: `X509CertificateInfo::not_before` and `not_after` are `jiff::Timestamp`.** They were `chrono::DateTime<Utc>`; code that reads them must use the `jiff` API. The serialized form stays an RFC 3339 string. A certificate time past `jiff`'s maximum, such as the 9999-12-31 "no expiry" date, is reported as `Timestamp::MAX`.
