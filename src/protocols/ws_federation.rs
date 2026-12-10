@@ -994,6 +994,45 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn time_conditions_need_an_assertion_root() {
+        let conditions = r#"<saml:Conditions NotOnOrAfter="1970-01-01T00:02:00Z"/>"#;
+        for xml in [
+            format!("<Response><saml:Assertion>{conditions}</saml:Assertion></Response>"),
+            conditions.to_string(),
+        ] {
+            assert!(parse_time_conditions(&xml).is_err(), "accepted {xml}");
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn prefixed_time_attributes_are_read() {
+        let conditions = r#"<saml:Conditions saml:NotBefore="1970-01-01T00:01:00Z" saml:NotOnOrAfter="1970-01-01T00:02:00Z"/>"#;
+        for parsed in parsed_times(conditions) {
+            assert_eq!(parsed.unwrap(), (60, 120));
+        }
+        // A namespace declaration is not a time bound, whatever prefix it binds.
+        for parsed in parsed_times(r#"<saml:Conditions xmlns:NotBefore="urn:example"/>"#) {
+            assert_eq!(parsed.unwrap(), (0, u64::MAX));
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn subject_confirmation_times_narrow_the_window() {
+        let subject = r#"<saml:Subject><saml:SubjectConfirmation><saml:SubjectConfirmationData NotBefore="1970-01-01T00:01:00Z" NotOnOrAfter="1970-01-01T00:02:00Z"/></saml:SubjectConfirmation></saml:Subject>"#;
+        let wide = r#"<saml:Conditions NotBefore="1970-01-01T00:00:30Z" NotOnOrAfter="1970-01-01T00:03:00Z"/>"#;
+        for parsed in parsed_times(&format!("{subject}{wide}")) {
+            assert_eq!(parsed.unwrap(), (60, 120));
+        }
+        let unreadable = subject.replace("1970-01-01T00:02:00Z", "never");
+        for parsed in parsed_times(&unreadable) {
+            assert!(parsed.is_err());
+        }
+    }
+
     #[test]
     fn test_action_constants() {
         assert_eq!(action::SIGN_IN, "wsignin1.0");
