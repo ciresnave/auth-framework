@@ -15,6 +15,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header::AUTHORIZATION};
 use axum::response::IntoResponse;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -23,6 +24,8 @@ struct Failing {
     inner: Arc<dyn AuthStorage>,
     fail_updates: AtomicBool,
     fail_delete: AtomicBool,
+    /// Removing a key with this prefix fails.
+    fail_remove: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -77,6 +80,10 @@ impl AuthStorage for Failing {
         self.inner.list_kv_keys(prefix).await
     }
     async fn delete_kv(&self, k: &str) -> Result<()> {
+        let refused = self.fail_remove.lock().unwrap().clone();
+        if refused.is_some_and(|prefix| k.starts_with(&prefix)) {
+            return Err(AuthError::internal("removal refused".to_string()));
+        }
         if k.starts_with("user:") && self.fail_delete.load(Ordering::SeqCst) {
             return Err(AuthError::internal("delete refused".to_string()));
         }
@@ -92,6 +99,7 @@ async fn setup() -> (Arc<Failing>, ApiState, HeaderMap) {
         inner: Arc::new(MemoryStorage::new()),
         fail_updates: AtomicBool::new(false),
         fail_delete: AtomicBool::new(false),
+        fail_remove: Mutex::new(None),
     });
     let config =
         AuthConfig::new().secret("test_admin_create_secret_key_that_is_long_enough".to_string());
@@ -200,4 +208,52 @@ async fn failed_rollback_is_still_an_error() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(body.contains("could not be removed"), "{body}");
     assert!(exists(&state).await);
+}
+
+/// A deletion whose removal of `prefix` fails is an error, and works when tried again.
+async fn failed_removal_is_reported_and_can_be_retried(prefix: &str) {
+    let (storage, state, headers) = setup().await;
+    assert_eq!(create(&state, headers, &[], true).await, StatusCode::OK);
+
+    *storage.fail_remove.lock().unwrap() = Some(prefix.to_string());
+    assert!(
+        state.auth_framework.delete_user("newcomer").await.is_err(),
+        "removal of {prefix} failed but deletion reported success"
+    );
+    assert!(exists(&state).await);
+    // While its record is still there, the account is switched off.
+    if prefix != "user:username:" {
+        let record = state
+            .auth_framework
+            .get_user_by_username("newcomer")
+            .await
+            .unwrap();
+        assert_eq!(record.get("active"), Some(&serde_json::json!(false)));
+    }
+
+    *storage.fail_remove.lock().unwrap() = None;
+    state.auth_framework.delete_user("newcomer").await.unwrap();
+    assert!(!exists(&state).await);
+    assert!(
+        !state
+            .auth_framework
+            .email_exists("newcomer@example.com")
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn failed_email_index_removal_is_reported() {
+    failed_removal_is_reported_and_can_be_retried("user:email:").await;
+}
+
+#[tokio::test]
+async fn failed_credential_removal_is_reported() {
+    failed_removal_is_reported_and_can_be_retried("user:credentials:").await;
+}
+
+#[tokio::test]
+async fn failed_username_index_removal_is_reported() {
+    failed_removal_is_reported_and_can_be_retried("user:username:").await;
 }
