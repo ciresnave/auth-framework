@@ -415,3 +415,53 @@ async fn jarm_error_response() {
     assert!(!jarm_resp.response_token.is_empty());
     assert_eq!(jarm_resp.delivery_mode, JarmDeliveryMode::Fragment);
 }
+
+// ═══════════════════════════════════════════════════════════════════
+//  Expiry out of range
+// ═══════════════════════════════════════════════════════════════════
+
+#[tokio::test]
+async fn ciba_expiry_out_of_range_is_an_error() {
+    let mgr = EnhancedCibaManager::new(EnhancedCibaConfig {
+        default_auth_req_expiry: jiff::SignedDuration::MAX,
+        ..Default::default()
+    });
+
+    let err = mgr
+        .initiate_backchannel_auth(BackchannelAuthParams {
+            client_id: "client-1",
+            user_hint: UserIdentifierHint::LoginHint("alice".into()),
+            binding_message: None,
+            auth_context: None,
+            scopes: vec!["openid".into()],
+            mode: AuthenticationMode::Poll,
+            client_notification_endpoint: None,
+            client_notification_token: None,
+        })
+        .await
+        .unwrap_err();
+
+    assert!(err.to_string().contains("out of range"), "{err}");
+}
+
+#[tokio::test]
+async fn jarm_expiry_out_of_range_is_an_error() {
+    let mgr = AdvancedJarmManager::new(AdvancedJarmConfig {
+        supported_algorithms: vec![jsonwebtoken::Algorithm::HS256],
+        default_token_expiry: jiff::SignedDuration::MAX,
+        ..Default::default()
+    })
+    .expect("jarm manager");
+
+    let err = mgr
+        .create_jarm_response(
+            "client-1",
+            &sample_auth_response(),
+            JarmDeliveryMode::Query,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+    assert!(err.to_string().contains("out of range"), "{err}");
+}
