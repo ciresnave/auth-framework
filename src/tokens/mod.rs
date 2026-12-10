@@ -859,6 +859,7 @@ impl JwtClaims {
 }
 
 mod keyring;
+pub(crate) use keyring::DEFAULT_MAX_STALENESS;
 pub use keyring::{KeyRing, MaintenancePolicy, maintain_once};
 
 /// Central token lifecycle manager: creation, validation, refresh, and
