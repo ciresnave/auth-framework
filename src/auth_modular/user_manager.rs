@@ -1084,30 +1084,35 @@ impl UserManager {
         let user_id = String::from_utf8(user_id_data)
             .map_err(|e| AuthError::crypto(format!("Invalid user ID format: {}", e)))?;
 
+        // Every step is attempted; the first failure is returned once they all have been.
+        let mut failure: Option<AuthError> = None;
+        let mut check = |what: &str, result: Result<()>| {
+            if let Err(e) = result {
+                warn!("Failed to {} while deleting '{}': {}", what, username, e);
+                failure.get_or_insert(e);
+            }
+        };
+
         // Remove email reverse-lookup.
         let user_key = format!("user:{}", user_id);
-        if let Some(user_data_bytes) = self.storage.get_kv(&user_key).await?
-            && let Ok(user_json_str) = String::from_utf8(user_data_bytes)
-            && let Ok(user_data) = serde_json::from_str::<serde_json::Value>(&user_json_str)
+        let record = self.storage.get_kv(&user_key).await?;
+        if let Some(record) = &record
+            && let Ok(user_data) = serde_json::from_slice::<serde_json::Value>(record)
             && let Some(email) = user_data.get("email").and_then(|v| v.as_str())
-            && let Err(e) = self
-                .storage
-                .delete_kv(&format!("user:email:{}", email))
-                .await
         {
-            warn!(
-                "Failed to delete email index for user '{}': {}",
-                username, e
+            check(
+                "delete the email index",
+                self.storage
+                    .delete_kv(&format!("user:email:{}", email))
+                    .await,
             );
         }
 
         // Remove from global index.
-        if let Err(e) = update_users_index(&*self.storage, &user_id, false).await {
-            warn!(
-                "Failed to update user index during deletion of '{}': {}",
-                username, e
-            );
-        }
+        check(
+            "update the user index",
+            update_users_index(&*self.storage, &user_id, false).await,
+        );
 
         // Remember that this account existed and was deleted: a missing record alone cannot be
         // told apart from a federated subject that never had one, and the deleted account's
@@ -1120,42 +1125,57 @@ impl UserManager {
                 warn!("Failed to record the deletion of '{}': {}", username, e);
                 e
             })?;
-        if let Err(e) = self.storage.delete_kv(&user_key).await {
-            warn!("Failed to delete user record for '{}': {}", username, e);
-        }
-        if let Err(e) = self.storage.delete_kv(&username_key).await {
-            warn!("Failed to delete username index for '{}': {}", username, e);
-        }
-        if let Err(e) = self
-            .storage
-            .delete_kv(&format!("user:credentials:{}", username))
-            .await
-        {
-            warn!("Failed to delete credentials for '{}': {}", username, e);
-        }
-        if let Err(e) = self
-            .storage
-            .delete_kv(&format!("user:{}:totp_secret", user_id))
-            .await
-        {
-            warn!("Failed to delete TOTP secret for '{}': {}", username, e);
-        }
-        if let Err(e) = self
-            .storage
-            .delete_kv(&format!("user:{}:backup_codes", user_id))
-            .await
-        {
-            warn!("Failed to delete backup codes for '{}': {}", username, e);
-        }
-        if let Err(e) = self
-            .storage
-            .delete_kv(&crate::auth_modular::mfa::backup_codes::store_key(&user_id))
-            .await
-        {
-            warn!("Failed to delete backup codes for '{}': {}", username, e);
+        for (what, key) in [
+            (
+                "delete the credentials",
+                format!("user:credentials:{}", username),
+            ),
+            (
+                "delete the TOTP secret",
+                format!("user:{}:totp_secret", user_id),
+            ),
+            (
+                "delete the backup codes",
+                format!("user:{}:backup_codes", user_id),
+            ),
+            (
+                "delete the backup codes",
+                crate::auth_modular::mfa::backup_codes::store_key(&user_id),
+            ),
+        ] {
+            check(what, self.storage.delete_kv(&key).await);
         }
         // Whatever the account was issued stops working with it.
-        crate::auth::revoke_user_credentials(&*self.storage, &user_id).await?;
+        check(
+            "revoke the credentials",
+            crate::auth::revoke_user_credentials(&*self.storage, &user_id).await,
+        );
+
+        // The record and the username index are what a second attempt starts from, so they
+        // go last and only once everything else is gone.
+        if failure.is_none() {
+            failure = match self.storage.delete_kv(&user_key).await {
+                Ok(()) => self.storage.delete_kv(&username_key).await.err(),
+                Err(e) => Some(e),
+            };
+        }
+        if let Some(e) = failure {
+            warn!("User '{}' was not completely deleted: {}", username, e);
+            // An account that is partly deleted must not stay usable.
+            if let Some(record) = self.storage.get_kv(&user_key).await?
+                && let Ok(mut user_data) = serde_json::from_slice::<serde_json::Value>(&record)
+            {
+                user_data["active"] = serde_json::json!(false);
+                if let Err(e) = self
+                    .storage
+                    .store_kv(&user_key, user_data.to_string().as_bytes(), None)
+                    .await
+                {
+                    warn!("Failed to deactivate '{}': {}", username, e);
+                }
+            }
+            return Err(e);
+        }
 
         info!("User '{}' deleted successfully", username);
         Ok(())
