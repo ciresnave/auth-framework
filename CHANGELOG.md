@@ -5,6 +5,12 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc103] - 2026-12-09
+
+### Changed
+
+- `POST /admin/users` treats the requested roles and active state as part of creating the account.
+
 ## [0.5.0-rc102] - 2026-12-09
 
 ### Changed
