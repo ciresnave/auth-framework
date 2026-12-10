@@ -29,7 +29,7 @@ use crate::distributed::rate_limiting::{LimitDecision, RateLimiter};
 use crate::errors::{AuthError, Result};
 use crate::security::secure_jwt::SecureJwtValidator;
 use crate::server::{DpopManager, MutualTlsManager, PARManager, PrivateKeyJwtManager};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -303,10 +303,10 @@ pub struct FapiSession {
     pub user_id: String,
 
     /// Session creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 
     /// Session expiration time
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 
     /// DPoP proof token
     pub dpop_proof: Option<String>,
@@ -353,15 +353,22 @@ impl FapiSession {
         session_id: impl Into<String>,
         client_id: impl Into<String>,
         user_id: impl Into<String>,
-        expires_in: Duration,
+        expires_in: SignedDuration,
     ) -> FapiSessionBuilder {
-        let now = Utc::now();
+        let now = Timestamp::now();
         FapiSessionBuilder {
             session_id: session_id.into(),
             client_id: client_id.into(),
             user_id: user_id.into(),
             created_at: now,
-            expires_at: now + expires_in,
+            // A lifetime past the representable range ends at that end of it.
+            expires_at: now
+                .checked_add(expires_in)
+                .unwrap_or(if expires_in.is_negative() {
+                    Timestamp::MIN
+                } else {
+                    Timestamp::MAX
+                }),
             dpop_proof: None,
             cert_thumbprint: None,
             request_jti: None,
@@ -376,8 +383,8 @@ pub struct FapiSessionBuilder {
     session_id: String,
     client_id: String,
     user_id: String,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
     dpop_proof: Option<String>,
     cert_thumbprint: Option<String>,
     request_jti: Option<String>,
@@ -1064,14 +1071,14 @@ impl FapiManager {
             });
         }
 
-        let now = Utc::now();
-        let exp = now + Duration::minutes(5); // Response expires in 5 minutes
+        let now = Timestamp::now();
+        let exp = now + SignedDuration::from_mins(5); // Response expires in 5 minutes
 
         let response = FapiAuthorizationResponse {
             iss: self.config.issuer.clone(),
             aud: client_id.to_string(),
-            iat: now.timestamp(),
-            exp: exp.timestamp(),
+            iat: now.as_second(),
+            exp: exp.as_second(),
             code: code.map(|c| c.to_string()),
             state: state.map(|s| s.to_string()),
             error: error.map(|e| e.to_string()),
@@ -1169,8 +1176,8 @@ impl FapiManager {
         cert_thumbprint: &Option<String>,
         dpop_jkt: &Option<String>,
     ) -> Value {
-        let now = Utc::now();
-        let exp = now + Duration::hours(1);
+        let now = Timestamp::now();
+        let exp = now + SignedDuration::from_hours(1);
 
         let mut claims = json!({
             "iss": self.config.issuer,
@@ -1178,9 +1185,9 @@ impl FapiManager {
             "aud": self.config.issuer,
             "client_id": client_id,
             "sub": user_id,
-            "iat": now.timestamp(),
-            "nbf": now.timestamp(),
-            "exp": exp.timestamp(),
+            "iat": now.as_second(),
+            "nbf": now.as_second(),
+            "exp": exp.as_second(),
             "scope": scopes.join(" "),
             "jti": Uuid::new_v4().to_string(),
             "typ": "access",
@@ -1206,15 +1213,15 @@ impl FapiManager {
 
     /// Generate refresh token
     async fn generate_refresh_token(&self, client_id: &str, user_id: &str) -> Result<String> {
-        let now = Utc::now();
-        let exp = now + Duration::days(30); // 30 day expiry
+        let now = Timestamp::now();
+        let exp = now + SignedDuration::from_hours(30 * 24); // 30 day expiry
 
         let claims = json!({
             "iss": self.config.issuer,
             "aud": client_id,
             "sub": user_id,
-            "iat": now.timestamp(),
-            "exp": exp.timestamp(),
+            "iat": now.as_second(),
+            "exp": exp.as_second(),
             "typ": crate::security::secure_jwt::TYP_REFRESH_TOKEN,
             "jti": Uuid::new_v4().to_string(),
         });
@@ -1242,8 +1249,8 @@ impl FapiManager {
         request_jti: Option<String>,
     ) -> Result<String> {
         let session_id = Uuid::new_v4().to_string();
-        let now = Utc::now();
-        let expires_at = now + Duration::hours(24); // 24 hour session
+        let now = Timestamp::now();
+        let expires_at = now + SignedDuration::from_hours(24); // 24 hour session
 
         let session = FapiSession {
             session_id: session_id.clone(),
@@ -1278,7 +1285,7 @@ impl FapiManager {
             .ok_or_else(|| AuthError::validation("Session not found".to_string()))?;
 
         // Check expiration
-        if Utc::now() > session.expires_at {
+        if Timestamp::now() > session.expires_at {
             return Err(AuthError::validation("Session expired".to_string()));
         }
 
@@ -1298,7 +1305,7 @@ impl FapiManager {
             // Implement proper audit logging for FAPI compliance
             // This should log to secure, tamper-evident storage
             // Format: ISO 8601 timestamp, event type, client details, user context
-            let timestamp = chrono::Utc::now().to_rfc3339();
+            let timestamp = Timestamp::now().to_string();
             let audit_entry = format!("[{}] FAPI AUDIT: {} - {}", timestamp, event, details);
 
             // In production, write to secure audit log storage
@@ -1826,12 +1833,20 @@ mod tests {
     }
 
     #[test]
+    fn a_session_lifetime_past_the_representable_range_does_not_panic() {
+        let forever = FapiSession::builder("s", "c", "u", SignedDuration::MAX).build();
+        assert_eq!(forever.expires_at, Timestamp::MAX);
+        let never = FapiSession::builder("s", "c", "u", SignedDuration::MIN).build();
+        assert_eq!(never.expires_at, Timestamp::MIN);
+    }
+
+    #[test]
     fn test_fapi_session_builder() {
         let session = FapiSession::builder(
             "sess_123",
             "client_456",
             "user_789",
-            Duration::try_hours(1).unwrap(),
+            SignedDuration::from_hours(1),
         )
         .dpop_proof("proof_abc")
         .add_scope("openid")
