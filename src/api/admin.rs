@@ -346,13 +346,19 @@ pub async fn create_user(
                             // asked for: remove it, and never report success.
                             if let Err(e) = applied {
                                 tracing::error!("Failed to configure new user {}: {}", user_id, e);
-                                if let Err(rollback) =
-                                    state.auth_framework.delete_user_by_id(&user_id).await
-                                {
+                                let rollback =
+                                    state.auth_framework.delete_user_by_id(&user_id).await;
+                                // Also check that the account is gone.
+                                let removed = rollback.is_ok()
+                                    && matches!(
+                                        state.auth_framework.username_exists(&req.username).await,
+                                        Ok(false)
+                                    );
+                                if !removed {
                                     tracing::error!(
-                                        "Failed to remove partly created user {}: {}",
+                                        "Failed to remove partly created user {}: {:?}",
                                         user_id,
-                                        rollback
+                                        rollback.err()
                                     );
                                     return ApiResponse::<UserListItem>::error_typed(
                                         "SERVER_ERROR",
