@@ -91,7 +91,7 @@ fn step_up_context_debug_hides_custom_attribute_values() {
         location: None,
         session_id: "session-1".to_string(),
         current_auth_level: AuthenticationLevel::Basic,
-        auth_time: chrono::Utc::now(),
+        auth_time: jiff::Timestamp::now(),
         custom_attributes: [("token".to_string(), serde_json::json!(MARKER))].into(),
     };
     let shown = format!("{context:?}");
