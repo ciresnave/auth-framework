@@ -65,13 +65,14 @@ use crate::errors::{AuthError, Result};
 #[cfg(feature = "saml")]
 use crate::methods::saml::{SamlTrustAnchors, verify_signed_assertion};
 use crate::security::secure_jwt::{SecureJwtClaims, SecureJwtValidator};
+use crate::server::token_exchange::token_exchange_common::expiry_from_claim;
 use crate::server::token_exchange::token_exchange_common::{
     ServiceComplexityLevel, TokenExchangeCapabilities, TokenExchangeService, TokenValidationResult,
     ValidationUtils,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, Header, encode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -233,7 +234,7 @@ pub struct TokenExchangePolicy {
     pub allowed_scenarios: Vec<ExchangeScenario>,
 
     /// Maximum token lifetime for exchanged tokens
-    pub max_token_lifetime: Duration,
+    pub max_token_lifetime: SignedDuration,
 
     /// Whether to require actor tokens for delegation
     pub require_actor_for_delegation: bool,
@@ -253,7 +254,7 @@ impl TokenExchangePolicy {
     /// use auth_framework::server::token_exchange::TokenExchangePolicy;
     ///
     /// let policy = TokenExchangePolicy::builder()
-    ///     .max_token_lifetime(chrono::Duration::minutes(30))
+    ///     .max_token_lifetime(jiff::SignedDuration::from_mins(30))
     ///     .require_actor_for_delegation(false)
     ///     .audience("api.example.com")
     ///     .build();
@@ -276,7 +277,7 @@ impl TokenExchangePolicy {
                 ExchangeScenario::OnBehalfOf,
                 ExchangeScenario::AudienceRestriction,
             ],
-            max_token_lifetime: Duration::hours(1),
+            max_token_lifetime: SignedDuration::from_hours(1),
             require_actor_for_delegation: true,
             allowed_audiences: Vec::new(),
             scope_mapping: HashMap::new(),
@@ -309,7 +310,7 @@ impl TokenExchangePolicyBuilder {
     }
 
     /// Set the maximum token lifetime for exchanged tokens.
-    pub fn max_token_lifetime(mut self, lifetime: Duration) -> Self {
+    pub fn max_token_lifetime(mut self, lifetime: SignedDuration) -> Self {
         self.inner.max_token_lifetime = lifetime;
         self
     }
@@ -712,16 +713,12 @@ impl TokenExchangeManager {
 
     #[cfg(feature = "saml")]
     fn parse_saml_timestamp(&self, timestamp: &str) -> Result<i64> {
-        chrono::DateTime::parse_from_rfc3339(timestamp)
-            .or_else(|_| chrono::DateTime::parse_from_str(timestamp, "%Y-%m-%dT%H:%M:%S%.fZ"))
-            .or_else(|_| chrono::DateTime::parse_from_str(timestamp, "%Y-%m-%dT%H:%M:%SZ"))
-            .map(|dt| dt.timestamp())
-            .map_err(|_| {
-                AuthError::auth_method(
-                    "token_exchange",
-                    format!("Invalid SAML timestamp: {}", timestamp),
-                )
-            })
+        saml_instant_seconds(timestamp).ok_or_else(|| {
+            AuthError::auth_method(
+                "token_exchange",
+                format!("Invalid SAML timestamp: {}", timestamp),
+            )
+        })
     }
 
     #[cfg(feature = "saml")]
@@ -943,16 +940,18 @@ impl TokenExchangeManager {
         request: &TokenExchangeRequest,
         policy: &TokenExchangePolicy,
     ) -> Result<TokenExchangeResponse> {
-        let now = Utc::now();
-        let expires_in = policy.max_token_lifetime.num_seconds();
-        let exp = now + policy.max_token_lifetime;
+        let now = Timestamp::now();
+        let expires_in = policy.max_token_lifetime.as_secs();
+        let exp = now
+            .checked_add(policy.max_token_lifetime)
+            .unwrap_or(Timestamp::MAX);
 
         // Create new claims based on exchange scenario
         let mut new_claims = context.subject_claims.clone();
 
         // Update expiration
-        new_claims.exp = exp.timestamp();
-        new_claims.iat = now.timestamp();
+        new_claims.exp = exp.as_second();
+        new_claims.iat = now.as_second();
         new_claims.jti = uuid::Uuid::new_v4().to_string();
 
         // Update audience if specified
@@ -1014,7 +1013,7 @@ impl Default for TokenExchangePolicy {
                 ExchangeScenario::AudienceRestriction,
                 ExchangeScenario::ScopeReduction,
             ],
-            max_token_lifetime: Duration::hours(1),
+            max_token_lifetime: SignedDuration::from_hours(1),
             require_actor_for_delegation: true,
             allowed_audiences: Vec::new(), // Empty means all audiences allowed
             scope_mapping: HashMap::new(),
@@ -1047,9 +1046,7 @@ impl TokenExchangeService for TokenExchangeManager {
                 // and key selection internally — no caller-supplied key needed.
                 match self.jwt_validator.validate(token) {
                     Ok(claims) => {
-                        // Convert timestamp to DateTime
-                        use chrono::{TimeZone, Utc};
-                        let expires_at = Utc.timestamp_opt(claims.exp, 0).single();
+                        let expires_at = expiry_from_claim(claims.exp);
 
                         // Convert audience string to vector
                         let audience = if claims.aud.is_empty() {
@@ -1131,8 +1128,7 @@ impl TokenExchangeService for TokenExchangeManager {
                     .await
                 {
                     Ok(claims) => {
-                        use chrono::{TimeZone, Utc};
-                        let expires_at = Utc.timestamp_opt(claims.exp, 0).single();
+                        let expires_at = expiry_from_claim(claims.exp);
                         let audience = if claims.aud.is_empty() {
                             Vec::new()
                         } else {
@@ -1237,11 +1233,47 @@ impl TokenExchangeService for TokenExchangeManager {
     }
 }
 
+/// Seconds since the epoch for a SAML `xs:dateTime` with an offset. Times up to
+/// 9999-12-31 are valid SAML but past jiff's maximum; they count as the maximum.
+#[cfg(any(feature = "saml", test))]
+fn saml_instant_seconds(text: &str) -> Option<i64> {
+    if let Ok(instant) = text.parse::<Timestamp>() {
+        return Some(instant.as_second());
+    }
+    let past_the_maximum = text.starts_with("9999-12-3")
+        && text.ends_with('Z')
+        && text
+            .get(..19)
+            .is_some_and(|t| t.parse::<jiff::civil::DateTime>().is_ok());
+    past_the_maximum.then(|| Timestamp::MAX.as_second())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::security::secure_jwt::SecureJwtConfig;
     use crate::storage::AuthStorage as _;
+
+    #[test]
+    fn saml_instants_parse_including_the_no_expiry_date() {
+        assert_eq!(saml_instant_seconds("1970-01-01T00:01:00Z"), Some(60));
+        assert_eq!(saml_instant_seconds("1970-01-01T00:01:00.5Z"), Some(60));
+        assert_eq!(saml_instant_seconds("1970-01-01T01:01:00+01:00"), Some(60));
+        assert_eq!(
+            saml_instant_seconds("9999-12-31T23:59:59Z"),
+            Some(Timestamp::MAX.as_second())
+        );
+        assert_eq!(saml_instant_seconds("1970-01-01T00:01:00"), None);
+        assert_eq!(saml_instant_seconds("9999-12-31T99:00:00Z"), None);
+        assert_eq!(saml_instant_seconds("not a time"), None);
+    }
+
+    #[test]
+    fn a_far_future_expiry_claim_is_still_an_expiry() {
+        assert_eq!(expiry_from_claim(i64::MAX), Some(Timestamp::MAX));
+        assert_eq!(expiry_from_claim(i64::MIN), None);
+        assert_eq!(expiry_from_claim(60), Timestamp::from_second(60).ok());
+    }
 
     fn create_test_manager() -> TokenExchangeManager {
         let jwt_config = SecureJwtConfig::default();
@@ -1461,14 +1493,14 @@ mod tests {
     #[test]
     fn test_token_exchange_policy_builder() {
         let policy = TokenExchangePolicy::builder()
-            .max_token_lifetime(Duration::minutes(30))
+            .max_token_lifetime(SignedDuration::from_mins(30))
             .require_actor_for_delegation(false)
             .audience("api.example.com")
             .audience("internal.example.com")
             .scope_map("admin", vec!["read".into(), "write".into()])
             .build();
 
-        assert_eq!(policy.max_token_lifetime, Duration::minutes(30));
+        assert_eq!(policy.max_token_lifetime, SignedDuration::from_mins(30));
         assert!(!policy.require_actor_for_delegation);
         assert_eq!(policy.allowed_audiences.len(), 2);
         assert_eq!(policy.scope_mapping.get("admin").unwrap().len(), 2);
@@ -1497,7 +1529,7 @@ mod tests {
                 ExchangeScenario::OnBehalfOf,
                 ExchangeScenario::AudienceRestriction,
             ])
-            .max_token_lifetime(Duration::minutes(15))
+            .max_token_lifetime(SignedDuration::from_mins(15))
             .build();
         manager
             .register_policy("test_client".to_string(), policy)
