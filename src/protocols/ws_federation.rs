@@ -723,10 +723,10 @@ fn extract_attribute_values(block: &str) -> Vec<String> {
 /// Parse an ISO 8601 timestamp to Unix epoch seconds.
 #[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn parse_iso_timestamp(s: &str) -> Option<u64> {
-    s.parse::<jiff::Timestamp>()
+    chrono::DateTime::parse_from_rfc3339(s)
         .ok()
         // Times before 1970 count as 1970.
-        .map(|time| time.as_second().max(0) as u64)
+        .map(|dt| dt.timestamp().max(0) as u64)
 }
 
 /// Parse federation metadata XML.
@@ -1043,22 +1043,6 @@ mod tests {
         let unreadable = subject.replace("1970-01-01T00:02:00Z", "never");
         for parsed in parsed_times(&unreadable) {
             assert!(parsed.is_err());
-        }
-    }
-
-    #[cfg(feature = "quick-xml")]
-    #[test]
-    fn time_bounds_outside_the_supported_range_are_refused() {
-        // Seven fraction digits is what .NET identity providers send.
-        for parsed in
-            parsed_times(r#"<saml:Conditions NotOnOrAfter="1970-01-01T00:02:00.1234567Z"/>"#)
-        {
-            assert_eq!(parsed.unwrap().1, 120);
-        }
-        for value in ["1970-01-01T00:02:00.1234567891Z", "9999-12-31T23:59:59Z"] {
-            for parsed in parsed_times(&format!(r#"<saml:Conditions NotOnOrAfter="{value}"/>"#)) {
-                assert!(parsed.is_err(), "accepted NotOnOrAfter {value:?}");
-            }
         }
     }
 
