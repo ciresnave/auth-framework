@@ -9,7 +9,7 @@
 use crate::errors::{AuthError, Result};
 use crate::security::secure_jwt::SecureJwtValidator;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration, TimeZone as _, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::DecodingKey;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -84,7 +84,7 @@ pub struct DpopValidationResult {
 pub(crate) struct VerifiedDpopProof {
     result: DpopValidationResult,
     replay_id: String,
-    keep_until: DateTime<Utc>,
+    keep_until: Timestamp,
 }
 
 /// Append a DER length: one byte below 128, otherwise `0x80 | n` and the `n` length bytes.
@@ -116,28 +116,28 @@ fn der_unsigned_integer(value: &[u8]) -> Vec<u8> {
 /// DPoP manager for handling proof-of-possession
 pub struct DpopManager {
     /// Used nonces to prevent replay attacks
-    used_nonces: tokio::sync::RwLock<HashMap<String, DateTime<Utc>>>,
+    used_nonces: tokio::sync::RwLock<HashMap<String, Timestamp>>,
 
     /// DPoP proof expiration time (default: 60 seconds)
-    proof_expiration: Duration,
+    proof_expiration: SignedDuration,
 
     /// Most replay records kept at once.
     max_replay_entries: usize,
 
     /// The shortest time between two sweeps of a full cache.
-    sweep_interval: Duration,
+    sweep_interval: SignedDuration,
 
     /// When the cache was last swept.
-    last_sweep: std::sync::Mutex<DateTime<Utc>>,
+    last_sweep: std::sync::Mutex<Timestamp>,
 
     /// The earliest time any held record expires (the far future when none is held).
-    earliest_expiry: std::sync::Mutex<DateTime<Utc>>,
+    earliest_expiry: std::sync::Mutex<Timestamp>,
 
     /// Validates the signature and standard claims of JWT access tokens.
     jwt_validator: SecureJwtValidator,
 
     /// Maximum clock skew allowed (default: 30 seconds)
-    clock_skew: Duration,
+    clock_skew: SignedDuration,
 }
 
 impl std::fmt::Debug for DpopManager {
@@ -164,7 +164,7 @@ impl DpopManager {
 #[cfg(test)]
 impl DpopManager {
     /// Put a replay record in place, valid until `until` (tests).
-    pub(crate) async fn insert_record_for_test(&self, key: &str, until: DateTime<Utc>) {
+    pub(crate) async fn insert_record_for_test(&self, key: &str, until: Timestamp) {
         {
             let mut earliest = self
                 .earliest_expiry
@@ -184,13 +184,13 @@ impl DpopManager {
     pub fn new(jwt_validator: SecureJwtValidator) -> Self {
         Self {
             used_nonces: tokio::sync::RwLock::new(HashMap::new()),
-            proof_expiration: Duration::seconds(60),
+            proof_expiration: SignedDuration::from_secs(60),
             max_replay_entries: 100_000,
-            sweep_interval: Duration::seconds(1),
-            last_sweep: std::sync::Mutex::new(DateTime::<Utc>::UNIX_EPOCH),
-            earliest_expiry: std::sync::Mutex::new(DateTime::<Utc>::MAX_UTC),
+            sweep_interval: SignedDuration::from_secs(1),
+            last_sweep: std::sync::Mutex::new(Timestamp::UNIX_EPOCH),
+            earliest_expiry: std::sync::Mutex::new(Timestamp::MAX),
             jwt_validator,
-            clock_skew: Duration::seconds(30),
+            clock_skew: SignedDuration::from_secs(30),
         }
     }
 
@@ -324,9 +324,12 @@ impl DpopManager {
         }
 
         // Only now, with an iat inside the clock skew, is there arithmetic to do on it.
-        let keep_until = chrono::TimeZone::timestamp_opt(&Utc, claims.iat, 0)
-            .single()
-            .and_then(|iat| iat.checked_add_signed(self.proof_expiration + self.clock_skew))
+        let keep_until = Timestamp::from_second(claims.iat)
+            .ok()
+            .and_then(|iat| {
+                iat.checked_add(self.proof_expiration + self.clock_skew)
+                    .ok()
+            })
             .ok_or_else(|| AuthError::auth_method("dpop", "DPoP proof iat is out of range"))?;
         let key = Self::replay_key(&jwk_thumbprint, &claims.jti);
         if self.used_nonces.read().await.contains_key(&key) {
@@ -356,13 +359,13 @@ impl DpopManager {
         &self,
         verified: VerifiedDpopProof,
     ) -> Result<DpopValidationResult> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut used = self.used_nonces.write().await;
         let full = used.len() >= self.max_replay_entries;
         if full || used.len().is_multiple_of(256) {
             let due = {
                 let mut last = self.last_sweep.lock().unwrap_or_else(|e| e.into_inner());
-                if now - *last >= self.sweep_interval {
+                if now.duration_since(*last) >= self.sweep_interval {
                     *last = now;
                     true
                 } else {
@@ -381,11 +384,8 @@ impl DpopManager {
                 *self
                     .earliest_expiry
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = used
-                    .values()
-                    .min()
-                    .copied()
-                    .unwrap_or(DateTime::<Utc>::MAX_UTC);
+                    .unwrap_or_else(|e| e.into_inner()) =
+                    used.values().min().copied().unwrap_or(Timestamp::MAX);
             }
         }
         if used.contains_key(&verified.replay_id) {
@@ -556,11 +556,11 @@ impl DpopManager {
 
     /// Clean up expired nonces
     pub async fn cleanup_expired_nonces(&self) {
-        self.sweep(Utc::now()).await;
+        self.sweep(Timestamp::now()).await;
     }
 
     /// Drop the replay records that no longer matter at time `at`.
-    async fn sweep(&self, at: DateTime<Utc>) {
+    async fn sweep(&self, at: Timestamp) {
         let mut nonces = self.used_nonces.write().await;
         // Each record is the time until which its proof could still be accepted.
         nonces.retain(|_, until| *until > at);
@@ -633,14 +633,12 @@ impl DpopManager {
         expected_nonce: Option<&str>,
         errors: &mut Vec<String>,
     ) -> Result<()> {
-        let now = Utc::now();
-        let iat = Utc
-            .timestamp_opt(claims.iat, 0)
-            .single()
-            .unwrap_or_else(|| now - Duration::hours(1));
+        let now = Timestamp::now();
+        // An iat that is not a representable time counts as too old.
+        let iat = Timestamp::from_second(claims.iat).unwrap_or(Timestamp::MIN);
 
         // Validate timestamp
-        let min_time = now - self.proof_expiration - self.clock_skew;
+        let min_time = now - (self.proof_expiration + self.clock_skew);
         let max_time = now + self.clock_skew;
 
         if iat < min_time {
@@ -1144,10 +1142,13 @@ mod tests {
         // Add some test nonces
         {
             let mut nonces = manager.used_nonces.write().await;
-            nonces.insert("old_nonce".to_string(), Utc::now() - Duration::hours(1));
+            nonces.insert(
+                "old_nonce".to_string(),
+                Timestamp::now() - SignedDuration::from_hours(1),
+            );
             nonces.insert(
                 "recent_nonce".to_string(),
-                Utc::now() + Duration::seconds(60),
+                Timestamp::now() + SignedDuration::from_secs(60),
             );
         }
 
@@ -1430,16 +1431,18 @@ mod dpop_regression {
         }
         .build();
         f.present(&p).await.expect("within the clock skew");
-        let acceptable_until = chrono::TimeZone::timestamp_opt(&Utc, f.now + 25 + 90, 0)
-            .single()
-            .unwrap();
-        f.dpop.sweep(acceptable_until - Duration::seconds(1)).await;
+        let acceptable_until = Timestamp::from_second(f.now + 25 + 90).unwrap();
+        f.dpop
+            .sweep(acceptable_until - SignedDuration::from_secs(1))
+            .await;
         assert_eq!(
             f.dpop.used_nonces.read().await.len(),
             1,
             "record dropped while the proof could still be replayed"
         );
-        f.dpop.sweep(acceptable_until + Duration::seconds(1)).await;
+        f.dpop
+            .sweep(acceptable_until + SignedDuration::from_secs(1))
+            .await;
         assert!(
             f.dpop.used_nonces.read().await.is_empty(),
             "record kept after the proof can no longer be accepted"
@@ -1450,8 +1453,8 @@ mod dpop_regression {
     async fn the_replay_cache_is_swept_and_bounded() {
         let mut f = Fixture::new();
         f.dpop.max_replay_entries = 4;
-        let stale = Utc::now() - Duration::seconds(1);
-        let live = Utc::now() + Duration::seconds(600);
+        let stale = Timestamp::now() - SignedDuration::from_secs(1);
+        let live = Timestamp::now() + SignedDuration::from_secs(600);
         {
             let mut used = f.dpop.used_nonces.write().await;
             used.insert("stale-1".into(), stale);
@@ -1563,14 +1566,14 @@ mod dpop_regression {
     #[tokio::test]
     async fn an_iat_at_the_end_of_time_is_refused_not_a_panic() {
         let f = Fixture::new();
-        // The largest timestamp chrono can represent, and one a minute short of it.
-        for iat in [8_210_298_412_799_i64, 8_210_298_412_740] {
+        // Far past any representable time, and the last second `jiff` can represent.
+        for iat in [i64::MAX, 8_210_298_412_799, Timestamp::MAX.as_second()] {
             let p = Proof {
                 iat,
                 ..f.good("j-forever")
             }
             .build();
-            // Out of chrono's range counts as too old, in range but far ahead as in the future:
+            // Out of range counts as too old, in range but far ahead as in the future:
             // either way it is refused, and nothing panics on the way.
             refused(f.present(&p).await, "rejected", "iat at the end of time");
         }
@@ -1611,8 +1614,8 @@ mod dpop_regression {
     async fn a_full_cache_is_swept_at_most_once_per_interval() {
         let mut f = Fixture::new();
         f.dpop.max_replay_entries = 2;
-        f.dpop.sweep_interval = Duration::hours(1);
-        let stale = Utc::now() - Duration::seconds(1);
+        f.dpop.sweep_interval = SignedDuration::from_hours(1);
+        let stale = Timestamp::now() - SignedDuration::from_secs(1);
         {
             let mut used = f.dpop.used_nonces.write().await;
             used.insert("stale-1".into(), stale);
@@ -1655,12 +1658,12 @@ mod dpop_regression {
     async fn a_full_cache_of_expired_records_does_not_refuse_a_proof() {
         let mut f = Fixture::new();
         f.dpop.max_replay_entries = 2;
-        f.dpop.sweep_interval = Duration::hours(1);
+        f.dpop.sweep_interval = SignedDuration::from_hours(1);
         // The first proof uses the sweep that has been due since the epoch.
         f.present(&f.good("j-warm").build()).await.expect("warm-up");
         // The cache is now full, one record of it expired, and the next sweep is an hour away.
         f.dpop
-            .insert_record_for_test("expired-1", Utc::now() - Duration::seconds(5))
+            .insert_record_for_test("expired-1", Timestamp::now() - SignedDuration::from_secs(5))
             .await;
         f.present(&f.good("j-after").build())
             .await

@@ -6,7 +6,7 @@
 
 use crate::errors::{AuthError, Result};
 use crate::tokens::AuthToken;
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -93,7 +93,7 @@ pub struct JwtAccessTokenBuilder {
     issuer: String,
 
     /// Default token lifetime
-    default_lifetime: Duration,
+    default_lifetime: SignedDuration,
 }
 
 impl JwtAccessTokenBuilder {
@@ -102,7 +102,7 @@ impl JwtAccessTokenBuilder {
         algorithm: Algorithm,
         encoding_key: EncodingKey,
         issuer: String,
-        default_lifetime: Duration,
+        default_lifetime: SignedDuration,
     ) -> Self {
         Self {
             algorithm,
@@ -120,7 +120,7 @@ impl JwtAccessTokenBuilder {
         audience: Vec<String>,
         authorization_details: Option<Vec<AuthorizationDetail>>,
     ) -> Result<String> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let exp = now + self.default_lifetime;
 
         // Generate unique JWT ID
@@ -137,9 +137,9 @@ impl JwtAccessTokenBuilder {
             iss: self.issuer.clone(),
             sub: auth_token.user_id.clone(),
             aud: audience,
-            exp: exp.timestamp(),
-            iat: now.timestamp(),
-            nbf: Some(now.timestamp()),
+            exp: exp.as_second(),
+            iat: now.as_second(),
+            nbf: Some(now.as_second()),
             jti,
             client_id: client_id.to_string(),
             scope,
@@ -448,8 +448,8 @@ mod tests {
             subject: None,
             issuer: None,
             refresh_token: None,
-            issued_at: Utc::now(),
-            expires_at: Utc::now() + Duration::hours(1),
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
             auth_method: "test".to_string(),
             client_id: None,
@@ -467,7 +467,7 @@ mod tests {
             Algorithm::HS256,
             encoding_key,
             "https://auth.example.com".to_string(),
-            Duration::hours(1),
+            SignedDuration::from_hours(1),
         );
 
         let auth_token = create_test_auth_token();
@@ -490,7 +490,7 @@ mod tests {
             Algorithm::HS256,
             encoding_key,
             issuer.clone(),
-            Duration::hours(1),
+            SignedDuration::from_hours(1),
         );
 
         let validator = JwtAccessTokenValidator::new(Algorithm::HS256, decoding_key, issuer);
@@ -520,7 +520,7 @@ mod tests {
             Algorithm::HS256,
             encoding_key,
             issuer.clone(),
-            Duration::hours(1),
+            SignedDuration::from_hours(1),
         );
 
         let validator = JwtAccessTokenValidator::new(Algorithm::HS256, decoding_key, issuer);
@@ -548,7 +548,7 @@ mod tests {
             Algorithm::HS256,
             encoding_key,
             issuer.clone(),
-            Duration::hours(1),
+            SignedDuration::from_hours(1),
         );
 
         let validator = JwtAccessTokenValidator::new(Algorithm::HS256, decoding_key, issuer);
@@ -589,7 +589,7 @@ mod tests {
             Algorithm::HS256,
             encoding_key,
             "https://auth.example.com".to_string(),
-            Duration::hours(1),
+            SignedDuration::from_hours(1),
         );
 
         // Test empty subject
@@ -597,7 +597,7 @@ mod tests {
             iss: "https://auth.example.com".to_string(),
             sub: "".to_string(), // Invalid empty subject
             aud: vec!["https://api.example.com".to_string()],
-            exp: (Utc::now() + Duration::hours(1)).timestamp(),
+            exp: (Timestamp::now() + SignedDuration::from_hours(1)).as_second(),
             iat: jiff::Timestamp::now().as_second(),
             nbf: Some(jiff::Timestamp::now().as_second()),
             jti: "test-jti".to_string(),
@@ -622,7 +622,7 @@ mod tests {
             iss: "https://auth.example.com".to_string(),
             sub: "test-user".to_string(),
             aud: vec!["https://api.example.com".to_string()],
-            exp: (Utc::now() + Duration::hours(1)).timestamp(),
+            exp: (Timestamp::now() + SignedDuration::from_hours(1)).as_second(),
             iat: jiff::Timestamp::now().as_second(),
             nbf: Some(jiff::Timestamp::now().as_second()),
             jti: "test-jti".to_string(),

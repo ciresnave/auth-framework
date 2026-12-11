@@ -59,7 +59,7 @@
 use crate::errors::{AuthError, Result};
 use crate::security::secure_jwt::{SecureJwtConfig, SecureJwtValidator};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -74,7 +74,7 @@ pub struct AdvancedJarmConfig {
     /// Supported signing algorithms
     pub supported_algorithms: Vec<Algorithm>,
     /// Default token expiry
-    pub default_token_expiry: Duration,
+    pub default_token_expiry: SignedDuration,
     /// Enable JWE encryption for nested JWT
     pub enable_jwe_encryption: bool,
     /// Supported delivery modes
@@ -157,7 +157,7 @@ impl Default for AdvancedJarmConfig {
     fn default() -> Self {
         Self {
             supported_algorithms: vec![Algorithm::RS256, Algorithm::RS384, Algorithm::RS512],
-            default_token_expiry: Duration::minutes(10),
+            default_token_expiry: SignedDuration::from_mins(10),
             enable_jwe_encryption: false,
             supported_delivery_modes: vec![
                 JarmDeliveryMode::Query,
@@ -212,7 +212,7 @@ impl AdvancedJarmConfigBuilder {
     }
 
     /// Set default token expiry.
-    pub fn default_token_expiry(mut self, expiry: Duration) -> Self {
+    pub fn default_token_expiry(mut self, expiry: SignedDuration) -> Self {
         self.inner.default_token_expiry = expiry;
         self
     }
@@ -543,7 +543,7 @@ impl AdvancedJarmManager {
             required_issuers,
             required_audiences: std::collections::HashSet::new(), // Empty - will disable audience validation
             max_token_lifetime: std::time::Duration::from_secs(
-                config.default_token_expiry.num_seconds() as u64,
+                config.default_token_expiry.as_secs() as u64,
             ),
             clock_skew: std::time::Duration::from_secs(30),
             require_jti: true,
@@ -623,17 +623,19 @@ impl AdvancedJarmManager {
             }
         }
 
-        let now = Utc::now();
-        let expires_at = now + self.config.default_token_expiry;
+        let now = Timestamp::now();
+        let expires_at = now
+            .checked_add(self.config.default_token_expiry)
+            .map_err(|e| AuthError::validation(format!("JARM token expiry out of range: {e}")))?;
 
         // Build JARM claims with SecureJwtValidator compatibility
         let jti = Uuid::new_v4().to_string();
         let mut claims = json!({
             "iss": self.config.jarm_issuer,
             "aud": client_id,
-            "iat": now.timestamp(),
-            "exp": expires_at.timestamp(),
-            "nbf": now.timestamp(), // Not before - same as issued at for JARM
+            "iat": now.as_second(),
+            "exp": expires_at.as_second(),
+            "nbf": now.as_second(), // Not before - same as issued at for JARM
             "jti": jti,
             "typ": "JARM", // Token type for SecureJwtValidator
             "scope": "", // Empty scope for JARM tokens
@@ -1298,7 +1300,7 @@ impl AdvancedJarmManager {
             "response": jarm_response.response_token,
             "client_id": jarm_response.client_id,
             "response_id": jarm_response.response_id,
-            "delivered_at": Utc::now(),
+            "delivered_at": Timestamp::now(),
         });
 
         let response = self
@@ -1401,7 +1403,7 @@ pub struct JarmResponse {
     /// Delivery mode
     pub delivery_mode: JarmDeliveryMode,
     /// Response expiration time
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Client identifier
     pub client_id: String,
     /// Unique response identifier

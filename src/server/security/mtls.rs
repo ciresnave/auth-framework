@@ -40,13 +40,22 @@ pub struct X509CertificateInfo {
     pub serial_number: String,
 
     /// Certificate validity period
-    pub not_before: chrono::DateTime<chrono::Utc>,
-    pub not_after: chrono::DateTime<chrono::Utc>,
+    pub not_before: jiff::Timestamp,
+    pub not_after: jiff::Timestamp,
 
     /// Subject Alternative Names
     pub san_dns: Vec<String>,
     pub san_uri: Vec<String>,
     pub san_email: Vec<String>,
+}
+
+/// Converts a certificate time to a [`jiff::Timestamp`], clamping times outside its range.
+pub(crate) fn certificate_time(seconds: i64) -> jiff::Timestamp {
+    jiff::Timestamp::from_second(seconds).unwrap_or(if seconds < 0 {
+        jiff::Timestamp::MIN
+    } else {
+        jiff::Timestamp::MAX
+    })
 }
 
 /// Certificate-bound access token confirmation
@@ -296,11 +305,8 @@ impl MutualTlsManager {
         let serial_number = hex::encode(cert.serial.to_bytes_be());
 
         // Extract validity period
-        let not_before =
-            chrono::DateTime::from_timestamp(cert.validity().not_before.timestamp(), 0)
-                .unwrap_or_default();
-        let not_after = chrono::DateTime::from_timestamp(cert.validity().not_after.timestamp(), 0)
-            .unwrap_or_default();
+        let not_before = certificate_time(cert.validity().not_before.timestamp());
+        let not_after = certificate_time(cert.validity().not_after.timestamp());
 
         // Extract Subject Alternative Names
         let mut san_dns = Vec::new();
@@ -1162,6 +1168,30 @@ mod tests {
         let x = issue_leaf("client-x", &leaf_issuer);
         assert!(!accepted(&m, "client-x", &x, &[]).await);
         assert!(!accepted(&m, "client-x", &x, std::slice::from_ref(&leaf_der)).await);
+    }
+
+    #[tokio::test]
+    async fn certificate_info_reports_the_validity_period() {
+        let (root, issuer) = new_root("Trusted Root");
+        let m = manager_trusting(&root, &["client-a"]).await;
+        let info_for = |year, month, day| {
+            let mut p = leaf_params("client-a");
+            p.not_before = date_time_ymd(2019, 1, 1);
+            p.not_after = date_time_ymd(year, month, day);
+            let der = issue_leaf_with(p, &issuer);
+            let (_, cert) = parse_x509_certificate(&der).unwrap();
+            m.extract_certificate_info(&cert, &der).unwrap()
+        };
+
+        let ordinary = info_for(2031, 6, 15);
+        let expected: jiff::Timestamp = "2019-01-01T00:00:00Z".parse().unwrap();
+        assert_eq!(ordinary.not_before, expected);
+        let expected: jiff::Timestamp = "2031-06-15T00:00:00Z".parse().unwrap();
+        assert_eq!(ordinary.not_after, expected);
+
+        // RFC 5280 4.1.2.5 uses 9999-12-31 for "no expiry", which is past jiff's
+        // maximum. It must stay in the far future, not fall back to 1970.
+        assert_eq!(info_for(9999, 12, 31).not_after, jiff::Timestamp::MAX);
     }
 
     #[tokio::test]

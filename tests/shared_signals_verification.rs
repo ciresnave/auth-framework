@@ -18,7 +18,7 @@ fn event(data: serde_json::Value) -> SecurityEvent {
     SecurityEvent {
         event_id: "evt-1".into(),
         event_type: "session_revoked".into(),
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
         subject: "victim".into(),
         data,
         severity: EventSeverity::Info,

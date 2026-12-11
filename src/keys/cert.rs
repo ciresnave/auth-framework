@@ -148,7 +148,7 @@ fn ca_request(
         profile: profile.to_string(),
         public_key_pem,
         subject_alt_names: dns_names.into_iter().map(SubjectAltName::DnsName).collect(),
-        requested_at: chrono::Utc::now(),
+        requested_at: jiff::Timestamp::now(),
         requester: requester.to_string(),
         attributes: std::collections::HashMap::new(),
     })

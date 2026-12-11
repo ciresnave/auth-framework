@@ -214,7 +214,7 @@ pub mod api_gateway {
             let key = format!("api_gateway_config:{}", self.config.name);
             let metadata = serde_json::json!({
                 "name": self.config.name,
-                "initialized_at": chrono::Utc::now().to_rfc3339()
+                "initialized_at": jiff::Timestamp::now().to_string()
             });
             let value = serde_json::to_string(&metadata).map_err(|e| {
                 crate::errors::AuthError::internal(format!("Serialization error: {}", e))

@@ -84,8 +84,9 @@
 //! the PKCS#11 object label only.
 
 use crate::errors::{AuthError, Result};
+use crate::server::security::mtls::certificate_time;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -351,10 +352,12 @@ pub struct StoredCertificate {
     pub serial_number: String,
 
     /// Not before date
-    pub not_before: DateTime<Utc>,
+    #[serde(deserialize_with = "saved_certificate_time")]
+    pub not_before: Timestamp,
 
     /// Not after date
-    pub not_after: DateTime<Utc>,
+    #[serde(deserialize_with = "saved_certificate_time")]
+    pub not_after: Timestamp,
 
     /// Certificate profile used
     pub profile: String,
@@ -366,10 +369,30 @@ pub struct StoredCertificate {
     pub fingerprint: String,
 
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 
     /// Metadata
     pub metadata: HashMap<String, Value>,
+}
+
+/// Reads a saved certificate time. Earlier releases could save times up to
+/// 9999-12-31, past jiff's maximum; those become [`Timestamp::MAX`].
+fn saved_certificate_time<'de, D>(deserializer: D) -> std::result::Result<Timestamp, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = String::deserialize(deserializer)?;
+    text.parse().or_else(|error| {
+        let past_the_maximum = text.starts_with("9999-12-3")
+            && text
+                .get(..19)
+                .is_some_and(|t| t.parse::<jiff::civil::DateTime>().is_ok());
+        if past_the_maximum {
+            Ok(Timestamp::MAX)
+        } else {
+            Err(serde::de::Error::custom(error))
+        }
+    })
 }
 
 impl std::fmt::Debug for StoredCertificate {
@@ -463,7 +486,7 @@ pub struct RevocationEntry {
     pub serial_number: String,
 
     /// Revocation date
-    pub revocation_date: DateTime<Utc>,
+    pub revocation_date: Timestamp,
 
     /// Revocation reason
     pub reason: RevocationReason,
@@ -516,7 +539,7 @@ pub struct CertificateRequest {
     pub subject_alt_names: Vec<SubjectAltName>,
 
     /// Request timestamp
-    pub requested_at: DateTime<Utc>,
+    pub requested_at: Timestamp,
 
     /// Requester information
     pub requester: String,
@@ -1075,9 +1098,9 @@ impl X509CertificateManager {
                 ))
             })?;
 
-        let now = chrono::Utc::now();
-        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-        let date_stamp = now.format("%Y%m%d").to_string();
+        let now = Timestamp::now();
+        let amz_date = now.strftime("%Y%m%dT%H%M%SZ").to_string();
+        let date_stamp = now.strftime("%Y%m%d").to_string();
 
         let authorization = AwsSigV4Request::new(&access_key, &secret_key)
             .session_token(session_token.as_deref())
@@ -1276,7 +1299,7 @@ impl X509CertificateManager {
             profile: profile.to_string(),
             status: CertificateStatus::Valid,
             fingerprint: facts.fingerprint,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             metadata,
         };
         CACertificate {
@@ -1490,7 +1513,7 @@ impl X509CertificateManager {
         );
         metadata.insert(
             "requested_at".to_string(),
-            Value::String(request.requested_at.to_rfc3339()),
+            Value::String(request.requested_at.to_string()),
         );
         let certificate = StoredCertificate {
             cert_id: Uuid::new_v4().to_string(),
@@ -1504,7 +1527,7 @@ impl X509CertificateManager {
             profile: request.profile.clone(),
             status: CertificateStatus::Valid,
             fingerprint: facts.fingerprint,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             metadata,
         };
 
@@ -1613,18 +1636,19 @@ impl X509CertificateManager {
         params.serial_number = Some(SerialNumber::from(serial.to_vec()));
 
         // Validity: backdated a little for clock skew, never beyond the CA's own.
-        let now = Utc::now();
-        let not_before = (now - Duration::minutes(5)).max(ca.certificate.not_before);
-        let not_after = chrono::TimeDelta::try_days(validity_days)
-            .and_then(|span| now.checked_add_signed(span))
+        let now = Timestamp::now();
+        let not_before = (now - SignedDuration::from_mins(5)).max(ca.certificate.not_before);
+        let not_after = validity_days
+            .checked_mul(86_400)
+            .and_then(|secs| now.checked_add(SignedDuration::from_secs(secs)).ok())
             .ok_or_else(|| {
                 AuthError::InvalidRequest(format!(
                     "Validity of {validity_days} days is out of range"
                 ))
             })?
             .min(ca.certificate.not_after);
-        let to_time = |instant: DateTime<Utc>| {
-            time::OffsetDateTime::from_unix_timestamp(instant.timestamp())
+        let to_time = |instant: Timestamp| {
+            time::OffsetDateTime::from_unix_timestamp(instant.as_second())
                 .map_err(|e| AuthError::internal(format!("Invalid time: {e}")))
         };
         params.not_before = to_time(not_before)?;
@@ -1842,7 +1866,7 @@ impl X509CertificateManager {
         // Add to revocation list
         let revocation_entry = RevocationEntry {
             serial_number: serial_number.to_string(),
-            revocation_date: Utc::now(),
+            revocation_date: Timestamp::now(),
             reason,
             additional_info,
         };
@@ -1909,7 +1933,7 @@ impl X509CertificateManager {
             Self::revocation_key(&ca_id, &facts.serial),
             RevocationEntry {
                 serial_number: facts.serial,
-                revocation_date: Utc::now(),
+                revocation_date: Timestamp::now(),
                 reason,
                 additional_info,
             },
@@ -1960,7 +1984,7 @@ impl X509CertificateManager {
                     Self::revocation_key(issuer_id, &serial),
                     RevocationEntry {
                         serial_number: serial.clone(),
-                        revocation_date: Utc::now(),
+                        revocation_date: Timestamp::now(),
                         reason: reason.clone(),
                         additional_info: additional_info.clone(),
                     },
@@ -2004,7 +2028,7 @@ impl X509CertificateManager {
                 && cert.metadata.get("ca_id").and_then(|v| v.as_str()) == Some(ca_id)
             {
                 // Check expiration
-                if Utc::now() > cert.not_after {
+                if Timestamp::now() > cert.not_after {
                     return Ok(CertificateStatus::Expired);
                 }
                 return Ok(cert.status.clone());
@@ -2064,12 +2088,12 @@ impl X509CertificateManager {
         // The revocation snapshot and the CRL number are taken together: a CRL with a higher
         // number never lacks a revocation that a lower-numbered one had. (Strictly increasing
         // per CA, and never below the clock, so a restart without saved state moves forward.)
-        let now = Utc::now();
+        let now = Timestamp::now();
         let revocations = self.revocation_list.read().await;
         let crl_number = {
             let mut numbers = self.crl_numbers.write().await;
             let last = numbers.get(ca_id).copied().unwrap_or(0);
-            let next = last.saturating_add(1).max(now.timestamp().max(0) as u64);
+            let next = last.saturating_add(1).max(now.as_second().max(0) as u64);
             numbers.insert(ca_id.to_string(), next);
             next
         };
@@ -2090,7 +2114,7 @@ impl X509CertificateManager {
             revoked_certs.push(rcgen::RevokedCertParams {
                 serial_number: rcgen::SerialNumber::from(serial.to_bytes_be()),
                 revocation_time: time::OffsetDateTime::from_unix_timestamp(
-                    entry.revocation_date.timestamp(),
+                    entry.revocation_date.as_second(),
                 )
                 .map_err(|e| AuthError::internal(format!("Invalid revocation time: {e}")))?,
                 reason_code: match entry.reason {
@@ -2131,9 +2155,10 @@ impl X509CertificateManager {
         let issuer = rcgen::Issuer::from_ca_cert_pem(&ca.certificate.certificate_pem, ca_key)
             .map_err(|e| AuthError::internal(format!("CA certificate unusable as issuer: {e}")))?;
 
-        let this_update =
-            time::OffsetDateTime::from_unix_timestamp((now - Duration::minutes(5)).timestamp())
-                .map_err(|e| AuthError::internal(format!("Invalid time: {e}")))?;
+        let this_update = time::OffsetDateTime::from_unix_timestamp(
+            (now - SignedDuration::from_mins(5)).as_second(),
+        )
+        .map_err(|e| AuthError::internal(format!("Invalid time: {e}")))?;
         let params = rcgen::CertificateRevocationListParams {
             this_update,
             next_update: this_update + time::Duration::days(7), // CRL valid for 7 days
@@ -2370,10 +2395,10 @@ pub struct CertificateFilter {
     pub profile: Option<String>,
 
     /// Filter by expiration date range
-    pub expires_before: Option<DateTime<Utc>>,
+    pub expires_before: Option<Timestamp>,
 
     /// Filter by expiration date range
-    pub expires_after: Option<DateTime<Utc>>,
+    pub expires_after: Option<Timestamp>,
 
     /// Filter by subject
     pub subject_contains: Option<String>,
@@ -2480,8 +2505,8 @@ struct CertificateFacts {
     issuer: String,
     /// Decimal serial number.
     serial: String,
-    not_before: DateTime<Utc>,
-    not_after: DateTime<Utc>,
+    not_before: Timestamp,
+    not_after: Timestamp,
     /// SHA-256 of the DER, uppercase hex with colons.
     fingerprint: String,
 }
@@ -2527,10 +2552,6 @@ fn certificate_facts(der: &[u8]) -> Result<CertificateFacts> {
             "Trailing data after the certificate".to_string(),
         ));
     }
-    let instant = |timestamp: i64| {
-        DateTime::from_timestamp(timestamp, 0)
-            .ok_or_else(|| AuthError::InvalidRequest("Certificate time out of range".to_string()))
-    };
     let fingerprint = Sha256::digest(der)
         .iter()
         .map(|byte| format!("{:02X}", byte))
@@ -2540,8 +2561,8 @@ fn certificate_facts(der: &[u8]) -> Result<CertificateFacts> {
         subject: cert.subject().to_string(),
         issuer: cert.issuer().to_string(),
         serial: cert.serial.to_string(),
-        not_before: instant(cert.validity().not_before.timestamp())?,
-        not_after: instant(cert.validity().not_after.timestamp())?,
+        not_before: certificate_time(cert.validity().not_before.timestamp()),
+        not_after: certificate_time(cert.validity().not_after.timestamp()),
         fingerprint,
     })
 }
@@ -3339,6 +3360,24 @@ impl<'a> AwsSigV4Request<'a> {
 mod tests {
     use super::*;
 
+    /// State saved by earlier releases can hold RFC 5280's "no expiry" date,
+    /// 9999-12-31, which is past jiff's maximum. It must still load.
+    #[test]
+    fn loads_a_saved_certificate_that_never_expires() {
+        let saved = serde_json::json!({
+            "cert_id": "c", "certificate_pem": "", "private_key_pem": null,
+            "subject": "CN=a", "issuer": "CN=b", "serial_number": "1",
+            "not_before": "2019-01-01T00:00:00Z",
+            "not_after": "9999-12-31T23:59:59Z",
+            "profile": "tls_server", "status": "Valid", "fingerprint": "f",
+            "created_at": "2026-01-01T00:00:00.123456789Z", "metadata": {}
+        });
+        let cert: StoredCertificate = serde_json::from_value(saved).unwrap();
+        assert_eq!(cert.not_after, Timestamp::MAX);
+        let expected: Timestamp = "2019-01-01T00:00:00Z".parse().unwrap();
+        assert_eq!(cert.not_before, expected);
+    }
+
     #[tokio::test]
     async fn test_x509_manager_creation() {
         let config = X509Config::default();
@@ -3383,12 +3422,12 @@ mod tests {
             subject: "CN=example.com".to_string(),
             issuer: "CN=Test CA".to_string(),
             serial_number: "123".to_string(),
-            not_before: Utc::now(),
-            not_after: Utc::now() + Duration::days(365),
+            not_before: Timestamp::now(),
+            not_after: Timestamp::now() + SignedDuration::from_hours(365 * 24),
             profile: "tls_server".to_string(),
             status: CertificateStatus::Valid,
             fingerprint: "test_fp".to_string(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             metadata: HashMap::new(),
         };
 
@@ -3669,7 +3708,7 @@ mod tests {
             subject_alt_names: vec![SubjectAltName::DnsName(format!("{cn}.example"))],
             public_key_pem: key.public_key_pem(),
             profile: profile.to_string(),
-            requested_at: Utc::now(),
+            requested_at: Timestamp::now(),
             requester: "tester".to_string(),
             attributes: HashMap::new(),
         }
@@ -3699,7 +3738,7 @@ mod tests {
         assert_eq!(ca.certificate.issuer, parsed.issuer().to_string());
         assert_eq!(ca.certificate.serial_number, parsed.serial.to_string());
         assert_eq!(
-            ca.certificate.not_after.timestamp(),
+            ca.certificate.not_after.as_second(),
             parsed.validity().not_after.timestamp()
         );
         let expected = Sha256::digest(&der)
@@ -3954,7 +3993,7 @@ mod tests {
             assert_eq!(stored.issuer, cert.issuer().to_string());
             assert_eq!(stored.serial_number, cert.serial.to_string());
             assert_eq!(
-                stored.not_after.timestamp(),
+                stored.not_after.as_second(),
                 cert.validity().not_after.timestamp()
             );
             let digest = Sha256::digest(&der)
@@ -4451,7 +4490,7 @@ mod tests {
             X509CertificateManager::revocation_key("someone_else", "1"),
             RevocationEntry {
                 serial_number: "1".to_string(),
-                revocation_date: Utc::now(),
+                revocation_date: Timestamp::now(),
                 reason: RevocationReason::Unspecified,
                 additional_info: None,
             },
@@ -4888,10 +4927,10 @@ mod tests {
             .sign_certificate_request(&request("two", &key, "default-days"), "root_ca")
             .await
             .unwrap();
-        let days = (stored.not_after - Utc::now()).num_days();
+        let days = stored.not_after.duration_since(Timestamp::now()).as_hours() / 24;
         assert!((6..=7).contains(&days), "{days}");
         // Not-before is backdated for clock skew.
-        assert!(stored.not_before <= Utc::now() - Duration::minutes(4));
+        assert!(stored.not_before <= Timestamp::now() - SignedDuration::from_mins(4));
 
         // Nonsense validity is an error, not a panic.
         assert_refused(&manager, &request("three", &key, "huge"), "i64::MAX days").await;

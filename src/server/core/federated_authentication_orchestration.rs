@@ -90,7 +90,7 @@ use crate::server::security::caep_continuous_access::CaepManager;
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -115,7 +115,7 @@ pub struct FederationOrchestratorConfig {
     pub max_orchestration_depth: usize,
 
     /// Default timeout for IdP responses
-    pub default_idp_timeout: Duration,
+    pub default_idp_timeout: SignedDuration,
 
     /// Enable failover to backup IdPs
     pub enable_failover: bool,
@@ -141,7 +141,7 @@ impl Default for FederationOrchestratorConfig {
             enable_session_federation: true,
             default_orchestration_pattern: OrchestrationPattern::HubAndSpoke,
             max_orchestration_depth: 5,
-            default_idp_timeout: Duration::try_seconds(30).unwrap_or(Duration::zero()),
+            default_idp_timeout: SignedDuration::from_secs(30),
             enable_failover: true,
             circuit_breaker_config: CircuitBreakerConfig::default(),
             trust_validation_config: TrustValidationConfig::default(),
@@ -181,7 +181,7 @@ pub struct CircuitBreakerConfig {
     pub success_threshold: u32,
 
     /// Timeout for circuit to remain open
-    pub timeout: Duration,
+    pub timeout: SignedDuration,
 
     /// Maximum concurrent requests per IdP
     pub max_concurrent_requests: u32,
@@ -192,7 +192,7 @@ impl Default for CircuitBreakerConfig {
         Self {
             failure_threshold: 5,
             success_threshold: 3,
-            timeout: Duration::try_minutes(1).unwrap_or(Duration::zero()),
+            timeout: SignedDuration::from_mins(1),
             max_concurrent_requests: 100,
         }
     }
@@ -239,10 +239,10 @@ pub struct SessionFederationConfig {
     pub supported_protocols: Vec<SessionProtocol>,
 
     /// Default session lifetime for federated sessions
-    pub default_session_lifetime: Duration,
+    pub default_session_lifetime: SignedDuration,
 
     /// Session synchronization intervals
-    pub sync_interval: Duration,
+    pub sync_interval: SignedDuration,
 }
 
 impl Default for SessionFederationConfig {
@@ -250,8 +250,8 @@ impl Default for SessionFederationConfig {
         Self {
             enable_cross_domain_sessions: true,
             supported_protocols: vec![SessionProtocol::OpenIdConnect, SessionProtocol::Saml2],
-            default_session_lifetime: Duration::try_hours(8).unwrap_or(Duration::zero()),
-            sync_interval: Duration::try_minutes(5).unwrap_or(Duration::zero()),
+            default_session_lifetime: SignedDuration::from_hours(8),
+            sync_interval: SignedDuration::from_mins(5),
         }
     }
 }
@@ -639,10 +639,10 @@ pub enum CircuitBreakerState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IdpHealthMetrics {
     /// Last successful authentication timestamp
-    pub last_success: Option<DateTime<Utc>>,
+    pub last_success: Option<Timestamp>,
 
     /// Last failure timestamp
-    pub last_failure: Option<DateTime<Utc>>,
+    pub last_failure: Option<Timestamp>,
 
     /// Consecutive failure count
     pub consecutive_failures: u32,
@@ -811,7 +811,7 @@ pub struct OrchestrationPreferences {
     pub preferred_idp_order: Vec<String>,
 
     /// Maximum acceptable response time
-    pub max_response_time: Option<Duration>,
+    pub max_response_time: Option<SignedDuration>,
 
     /// Required trust level
     pub required_trust_level: Option<TrustLevel>,
@@ -884,7 +884,7 @@ pub struct OrchestrationSessionInfo {
     pub session_id: String,
 
     /// Session expires at
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 
     /// Associated IdP sessions
     pub idp_sessions: Vec<IdpSessionInfo>,
@@ -1481,7 +1481,7 @@ impl FederationOrchestratorImpl {
     /// Clean up expired sessions
     pub async fn cleanup_expired_sessions(&self) -> usize {
         let mut sessions = self.orchestration_sessions.write().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let original_count = sessions.len();
 
         sessions.retain(|_, session| session.expires_at > now);
@@ -1966,11 +1966,15 @@ impl FederationOrchestrator for FederationOrchestratorImpl {
 
         let session_info = OrchestrationSessionInfo {
             session_id: oidc_session.session_id.clone(),
-            expires_at: Utc::now()
-                + self
-                    .config
-                    .session_federation_config
-                    .default_session_lifetime,
+            expires_at: Timestamp::now()
+                .checked_add(
+                    self.config
+                        .session_federation_config
+                        .default_session_lifetime,
+                )
+                .map_err(|e| {
+                    AuthError::validation(format!("Federated session lifetime is too large: {e}"))
+                })?,
             idp_sessions: vec![IdpSessionInfo {
                 idp_id: selected_idp_id.clone(),
                 session_id: oidc_session.browser_session_id.clone(),

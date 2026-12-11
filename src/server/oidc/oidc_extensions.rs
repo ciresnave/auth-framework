@@ -27,7 +27,7 @@
 use crate::errors::{AuthError, Result};
 use crate::server::oidc::OidcProvider;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -341,7 +341,7 @@ pub struct SecurityEvent {
     pub event_type: String,
 
     /// Timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Subject (user/entity affected)
     pub subject: String,
@@ -374,7 +374,7 @@ pub struct AccountDisableRequest {
     /// Reason for disabling
     pub reason: String,
     /// Timestamp when disable was initiated
-    pub disable_timestamp: DateTime<Utc>,
+    pub disable_timestamp: Timestamp,
     /// Who initiated the disable (user ID or system component)
     pub initiated_by: String,
 }
@@ -558,7 +558,7 @@ pub struct FederationRelationship {
     pub config: Value,
 
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl std::fmt::Debug for FederationRelationship {
@@ -684,7 +684,7 @@ impl OidcExtensionsManager {
                         .as_str()
                         .unwrap_or("")
                         .to_string(),
-                    timestamp: chrono::Utc::now(),
+                    timestamp: Timestamp::now(),
                     data: request["security_event"]["data"].clone(),
                     severity: EventSeverity::Info,
                 };
@@ -709,7 +709,7 @@ impl OidcExtensionsManager {
                         .as_str()
                         .unwrap_or("")
                         .to_string(),
-                    timestamp: chrono::Utc::now(),
+                    timestamp: Timestamp::now(),
                     data: request["event"]["data"].clone(),
                     severity: EventSeverity::Info,
                 };
@@ -1207,7 +1207,7 @@ impl SharedSignalsManager {
         let disable_request = AccountDisableRequest {
             user_id: event.subject.clone(),
             reason: reason.to_string(),
-            disable_timestamp: Utc::now(),
+            disable_timestamp: Timestamp::now(),
             initiated_by: "security_event_handler".to_string(),
         };
 
@@ -1252,7 +1252,7 @@ impl SharedSignalsManager {
             "Account disable executed - User: {}, Reason: {}, Timestamp: {}",
             request.user_id,
             request.reason,
-            request.disable_timestamp.to_rfc3339()
+            request.disable_timestamp.to_string()
         );
 
         Ok(())
@@ -1263,7 +1263,7 @@ impl SharedSignalsManager {
         let _notification = serde_json::json!({
             "type": "account_disabled",
             "user_id": user_id,
-            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "timestamp": Timestamp::now().to_string(),
             "issuer": &self.config.endpoint_url,
             "action_required": "invalidate_user_tokens"
         });
@@ -1301,7 +1301,7 @@ impl SharedSignalsManager {
             "event_type": "account_disabled",
             "user_id": request.user_id,
             "reason": &request.reason,
-            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "timestamp": Timestamp::now().to_string(),
             "source": "oidc_extensions",
             "severity": "high"
         });
@@ -1329,7 +1329,7 @@ impl SharedSignalsManager {
             "severity": "high",
             "user_id": user_id,
             "reason": reason,
-            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "timestamp": Timestamp::now().to_string(),
             "source": "shared_signals_manager"
         });
 
@@ -1390,7 +1390,7 @@ impl SharedSignalsManager {
         // The entry is only logged here, so it names the session by its fingerprint.
         let revocation_entry = serde_json::json!({
             "session_id": crate::utils::redact::fingerprint(session_id).to_string(),
-            "revoked_at": chrono::Utc::now().to_rfc3339(),
+            "revoked_at": Timestamp::now().to_string(),
             "reason": "security_event"
         });
 
@@ -1415,7 +1415,7 @@ impl SharedSignalsManager {
         let notification = serde_json::json!({
             "type": "session_revoked",
             "session_id": crate::utils::redact::fingerprint(session_id).to_string(),
-            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "timestamp": Timestamp::now().to_string(),
             "issuer": &self.config.endpoint_url
         });
 
@@ -1449,7 +1449,7 @@ impl SharedSignalsManager {
             "event_type": "session_revoked",
             "session_id": crate::utils::redact::fingerprint(session_id).to_string(),
             "subject": subject,
-            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "timestamp": Timestamp::now().to_string(),
             "initiator": "security_event_handler",
             "reason": "security_event_triggered"
         });
@@ -1471,7 +1471,7 @@ impl SharedSignalsManager {
         let audit_event = serde_json::json!({
             "event_type": "all_sessions_revoked",
             "subject": subject,
-            "timestamp": chrono::Utc::now().to_rfc3339(),
+            "timestamp": Timestamp::now().to_string(),
             "reason": "security_event_fallback"
         });
 
@@ -1583,8 +1583,8 @@ impl SharedSignalsManager {
 
     /// Validate event age against configuration
     pub fn is_event_valid_age(&self, event: &SecurityEvent) -> bool {
-        let now = chrono::Utc::now();
-        let event_age = now.signed_duration_since(event.timestamp).num_seconds();
+        let now = Timestamp::now();
+        let event_age = now.duration_since(event.timestamp).as_secs();
         event_age <= self.config.max_event_age
     }
 
@@ -1738,7 +1738,7 @@ impl FastFedManager {
             partner_org: partner_org.to_string(),
             status: FederationStatus::Pending,
             config: json!({}),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
 
         let mut federations = self.federations.write().await;

@@ -1145,3 +1145,8 @@ src/protocols/gnap_rs.rs:RsError:<tuple> | a validation message about the reques
 src/protocols/gnap_rs.rs:RegisteredResources:resource_reference | the opaque handle for a registered resource list (RFC 9767 3.4), which the RS may publish to client developers; an access reference, not a credential
 src/protocols/gnap_rs.rs:RsTokenInfo:key | the key a token is bound to, by value (RFC 9635 7.1): a public JWK, never private key material
 src/protocols/gnap_rs.rs:RsTokenInfo:proof | the proofing method name (httpsig, mtls, jwsd, jws; RFC 9635 7.3), not a proof value
+src/server/oidc/oidc_advanced_jarm.rs:AdvancedJarmConfig:default_token_expiry | a time span (`SignedDuration`): configuration, not a credential
+src/server/oidc/oidc_enhanced_ciba.rs:EnhancedCibaConfig:default_auth_req_expiry | a time span (`SignedDuration`): configuration, not a credential
+src/server/security/dpop.rs:DpopManager:proof_expiration | a time span (`SignedDuration`): configuration, not a credential
+src/server/security/dpop.rs:DpopManager:clock_skew | a time span (`SignedDuration`): configuration, not a credential
+src/server/token_exchange/advanced_token_exchange.rs:AdvancedTokenExchangeConfig:default_token_lifetime | a time span (`SignedDuration`): configuration, not a credential

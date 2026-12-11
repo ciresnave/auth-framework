@@ -3602,11 +3602,11 @@ impl GnapService {
         }
         let stamp = at
             .and_then(|secs| i64::try_from(secs).ok())
-            .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0));
+            .and_then(|secs| jiff::Timestamp::from_second(secs).ok());
         if let Some(stamp) = stamp {
             subject.insert(
                 "updated_at".to_string(),
-                serde_json::Value::String(stamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                serde_json::Value::String(stamp.to_string()),
             );
         }
     }

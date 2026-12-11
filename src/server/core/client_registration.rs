@@ -17,8 +17,8 @@
 use crate::errors::{AuthError, Result, StorageError};
 use crate::storage::AuthStorage;
 use base64::{Engine as _, engine::general_purpose};
-use chrono::{DateTime, Duration, Utc};
 use governor;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -388,13 +388,14 @@ pub struct RegisteredClient {
     pub metadata: ClientRegistrationRequest,
 
     /// Registration timestamp
-    pub registered_at: DateTime<Utc>,
+    pub registered_at: Timestamp,
 
     /// Last updated timestamp
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 
     /// Client secret expiration
-    pub client_secret_expires_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "saved_expiry")]
+    pub client_secret_expires_at: Option<Timestamp>,
 
     /// Whether the client is active
     pub is_active: bool,
@@ -546,12 +547,15 @@ impl ClientRegistrationManager {
         let registration_access_token_hash = self.hash_secret(&registration_access_token)?;
 
         // Calculate expiration
-        let client_secret_expires_at = if client_secret.is_some() {
-            self.config
-                .default_secret_expiration
-                .map(|seconds| Utc::now() + Duration::seconds(seconds))
-        } else {
-            None
+        let client_secret_expires_at = match self.config.default_secret_expiration {
+            Some(seconds) if client_secret.is_some() => Some(
+                Timestamp::now()
+                    .checked_add(SignedDuration::from_secs(seconds))
+                    .map_err(|e| {
+                        AuthError::validation(format!("Client secret expiration is too large: {e}"))
+                    })?,
+            ),
+            _ => None,
         };
 
         // Create registered client
@@ -560,8 +564,8 @@ impl ClientRegistrationManager {
             client_secret_hash,
             registration_access_token_hash,
             metadata: request.clone(),
-            registered_at: Utc::now(),
-            updated_at: Utc::now(),
+            registered_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             client_secret_expires_at,
             is_active: true,
         };
@@ -576,7 +580,7 @@ impl ClientRegistrationManager {
             registration_access_token,
             registration_client_uri: format!("{}/register/{}", self.config.base_url, client_id),
             client_id_issued_at: Some(jiff::Timestamp::now().as_second()),
-            client_secret_expires_at: client_secret_expires_at.map(|dt| dt.timestamp()),
+            client_secret_expires_at: client_secret_expires_at.map(|t| t.as_second()),
             redirect_uris: request.redirect_uris,
             token_endpoint_auth_method: request.token_endpoint_auth_method,
             grant_types: request.grant_types,
@@ -639,7 +643,7 @@ impl ClientRegistrationManager {
 
         // Update client metadata
         client.metadata = request;
-        client.updated_at = Utc::now();
+        client.updated_at = Timestamp::now();
 
         // Store updated client
         self.store_client(&client).await?;
@@ -836,8 +840,8 @@ impl ClientRegistrationManager {
                 "{}/register/{}",
                 self.config.base_url, client.client_id
             ),
-            client_id_issued_at: Some(client.registered_at.timestamp()),
-            client_secret_expires_at: client.client_secret_expires_at.map(|dt| dt.timestamp()),
+            client_id_issued_at: Some(client.registered_at.as_second()),
+            client_secret_expires_at: client.client_secret_expires_at.map(|t| t.as_second()),
             redirect_uris: client.metadata.redirect_uris.clone(),
             token_endpoint_auth_method: client.metadata.token_endpoint_auth_method.clone(),
             grant_types: client.metadata.grant_types.clone(),
@@ -858,9 +862,56 @@ impl ClientRegistrationManager {
     }
 }
 
+/// Reads a saved secret expiry. Earlier releases could save a date later than
+/// `Timestamp::MAX` (year 9999 or beyond); those load as `Timestamp::MAX`.
+fn saved_expiry<'de, D>(deserializer: D) -> std::result::Result<Option<Timestamp>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(text) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    text.parse().map(Some).or_else(|error| {
+        // A year past 9999 is written with a leading `+`.
+        if text.starts_with('+') || text.starts_with("9999-12-3") {
+            Ok(Some(Timestamp::MAX))
+        } else {
+            Err(serde::de::Error::custom(error))
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Deserialize)]
+    struct SavedExpiry {
+        #[serde(deserialize_with = "saved_expiry")]
+        at: Option<Timestamp>,
+    }
+
+    fn read_expiry(json: &str) -> std::result::Result<Option<Timestamp>, serde_json::Error> {
+        serde_json::from_str::<SavedExpiry>(json).map(|s| s.at)
+    }
+
+    #[test]
+    fn saved_expiry_reads_old_and_new_forms() {
+        let expected: Timestamp = "2030-01-02T03:04:05Z".parse().unwrap();
+        assert_eq!(
+            read_expiry(r#"{"at":"2030-01-02T03:04:05Z"}"#).unwrap(),
+            Some(expected)
+        );
+        assert_eq!(read_expiry(r#"{"at":null}"#).unwrap(), None);
+        for past_max in ["9999-12-31T23:59:59Z", "+10000-01-01T00:00:00Z"] {
+            assert_eq!(
+                read_expiry(&format!(r#"{{"at":"{past_max}"}}"#)).unwrap(),
+                Some(Timestamp::MAX),
+                "{past_max}"
+            );
+        }
+        assert!(read_expiry(r#"{"at":"not a date"}"#).is_err());
+    }
 
     /// Client secrets are stored as lowercase-hex SHA-256: SHA-256("abc") (FIPS 180-2).
     #[test]
