@@ -1,1 +1,0 @@
-The standalone server now reads its listen host and port from `SERVER_HOST` / `SERVER_PORT`, or from a `[server]` section, when `[api_server]` does not set them. If either is already present in your environment or configuration file, it now takes effect.
