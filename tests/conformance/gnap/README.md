@@ -19,6 +19,9 @@ Each vector has:
   - `approve`: the resource owner approves at the server (not on the wire); saves `interact_ref` and `hash`.
   - `continue`: `transaction`, `token`, `interact_ref`, `interact_hash` (null to omit) and `proof`
     (`valid`, `absent`, `wrong_key`), sent to the continuation URL.
+    RFC 9635 does not send the interaction hash to the server: the client verifies it (section
+    4.2.3) and continues with the reference alone (section 5.1). A non-null `interact_hash`
+    exercises an optional check of this library; another server need not make it.
   - `rotate`, `revoke`: `token`; token management (RFC 9635 section 6).
   - `introspect`: `token`; the server's own view of a token (not on the RFC 9635 wire); the response
     has `active` true or false.

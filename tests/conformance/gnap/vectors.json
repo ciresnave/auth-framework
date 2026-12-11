@@ -326,7 +326,7 @@
       "rfc": "RFC 9635",
       "section": "5.1",
       "kind": "positive",
-      "description": "After the resource owner approves, the client continues with the interaction reference, the interaction hash and a proof from its key, and receives an access token.",
+      "description": "After the resource owner approves, the client continues with the interaction reference and a proof from its key, and receives an access token. This vector also sends the interaction hash, which RFC 9635 does not require.",
       "config": {
         "enabled": true,
         "transaction_endpoint": "/api/gnap/tx",
@@ -673,7 +673,7 @@
       "rfc": "RFC 9635",
       "section": "4.2",
       "kind": "negative",
-      "description": "A continuation request whose interaction hash does not match is refused.",
+      "description": "Optional check, not required by RFC 9635: a continuation request that also sends an interaction hash that does not match is refused.",
       "config": {
         "enabled": true,
         "transaction_endpoint": "/api/gnap/tx",
@@ -1826,7 +1826,7 @@
       "rfc": "RFC 9635",
       "section": "4.2.3",
       "kind": "positive",
-      "description": "A client that computes the interaction hash itself from its nonce, the server's nonce, the interaction reference and the grant endpoint URI is accepted.",
+      "description": "A client computes the interaction hash from its nonce, the server's nonce, the interaction reference and the grant endpoint URI, as it does to verify it. Sending it as well, an optional extra, is accepted.",
       "config": {
         "enabled": true,
         "transaction_endpoint": "https://as.example.test/api/gnap/tx",
@@ -1921,7 +1921,7 @@
       "rfc": "RFC 9635",
       "section": "4.2.3",
       "kind": "negative",
-      "description": "An interaction hash computed with a nonce other than the one the client sent is refused.",
+      "description": "Optional check, not required by RFC 9635: an interaction hash sent with the continuation request and computed with a nonce other than the client's is refused.",
       "config": {
         "enabled": true,
         "transaction_endpoint": "https://as.example.test/api/gnap/tx",
