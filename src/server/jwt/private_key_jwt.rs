@@ -46,7 +46,7 @@
 //! ```rust,no_run
 //! use auth_framework::server::jwt::private_key_jwt::{PrivateKeyJwtManager, ClientJwtConfig};
 //! use auth_framework::{SecureJwtValidator, SecureJwtConfig};
-//! use chrono::Duration;
+//! use jiff::SignedDuration;
 //! use jsonwebtoken::Algorithm;
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
@@ -60,7 +60,7 @@
 //!
 //! // Create manager with custom cleanup interval
 //! let manager = PrivateKeyJwtManager::new(jwt_validator)
-//!     .with_cleanup_interval(Duration::minutes(30));
+//!     .with_cleanup_interval(SignedDuration::from_mins(30));
 //!
 //! // Configure client for JWT authentication
 //! let config = ClientJwtConfig::builder(
@@ -91,7 +91,7 @@
 use crate::errors::{AuthError, Result};
 use crate::security::secure_jwt::SecureJwtValidator;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -169,10 +169,10 @@ pub struct ClientJwtConfig {
     pub allowed_algorithms: Vec<Algorithm>,
 
     /// Maximum JWT lifetime (default: 5 minutes)
-    pub max_jwt_lifetime: Duration,
+    pub max_jwt_lifetime: SignedDuration,
 
     /// Clock skew tolerance (default: 60 seconds)
-    pub clock_skew: Duration,
+    pub clock_skew: SignedDuration,
 
     /// Audience values (token endpoint URLs) an assertion may be addressed to.
     /// Registration requires at least one.
@@ -193,8 +193,8 @@ impl ClientJwtConfig {
             client_id: client_id.into(),
             public_key_jwk,
             allowed_algorithms: vec![Algorithm::RS256, Algorithm::ES256],
-            max_jwt_lifetime: Duration::minutes(5),
-            clock_skew: Duration::seconds(60),
+            max_jwt_lifetime: SignedDuration::from_mins(5),
+            clock_skew: SignedDuration::from_secs(60),
             expected_audiences: Vec::new(),
             max_outstanding_assertions: DEFAULT_MAX_OUTSTANDING_ASSERTIONS,
         }
@@ -206,8 +206,8 @@ pub struct ClientJwtConfigBuilder {
     client_id: String,
     public_key_jwk: serde_json::Value,
     allowed_algorithms: Vec<Algorithm>,
-    max_jwt_lifetime: Duration,
-    clock_skew: Duration,
+    max_jwt_lifetime: SignedDuration,
+    clock_skew: SignedDuration,
     expected_audiences: Vec<String>,
     max_outstanding_assertions: usize,
 }
@@ -226,13 +226,13 @@ impl ClientJwtConfigBuilder {
     }
 
     /// Set the maximum JWT lifetime.
-    pub fn max_jwt_lifetime(mut self, max_jwt_lifetime: Duration) -> Self {
+    pub fn max_jwt_lifetime(mut self, max_jwt_lifetime: SignedDuration) -> Self {
         self.max_jwt_lifetime = max_jwt_lifetime;
         self
     }
 
     /// Set the clock skew tolerance.
-    pub fn clock_skew(mut self, clock_skew: Duration) -> Self {
+    pub fn clock_skew(mut self, clock_skew: SignedDuration) -> Self {
         self.clock_skew = clock_skew;
         self
     }
@@ -325,9 +325,9 @@ impl ReceivedAudience {
 /// The remembered `jti`s: key -> deadline, with a per-client count for the quota.
 #[derive(Default)]
 struct JtiStore {
-    entries: HashMap<String, DateTime<Utc>>,
+    entries: HashMap<String, Timestamp>,
     per_client: HashMap<String, usize>,
-    last_sweep: Option<DateTime<Utc>>,
+    last_sweep: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for JtiStore {
@@ -341,7 +341,7 @@ impl std::fmt::Debug for JtiStore {
 }
 
 impl std::ops::Deref for JtiStore {
-    type Target = HashMap<String, DateTime<Utc>>;
+    type Target = HashMap<String, Timestamp>;
     fn deref(&self) -> &Self::Target {
         &self.entries
     }
@@ -355,7 +355,7 @@ impl std::ops::DerefMut for JtiStore {
 
 impl JtiStore {
     /// Drop the entries whose deadline has passed and recount the clients.
-    fn sweep(&mut self, now: DateTime<Utc>) {
+    fn sweep(&mut self, now: Timestamp) {
         self.entries.retain(|_, deadline| *deadline > now);
         self.per_client.clear();
         for key in self.entries.keys() {
@@ -435,7 +435,7 @@ pub struct PrivateKeyJwtManager {
 
     /// How long revoked-`jti` records are kept by `schedule_automatic_cleanup`; never less
     /// than the longest time an assertion of a registered client can stay acceptable
-    cleanup_interval: Duration,
+    cleanup_interval: SignedDuration,
 }
 
 impl PrivateKeyJwtManager {
@@ -445,7 +445,7 @@ impl PrivateKeyJwtManager {
             client_configs: tokio::sync::RwLock::new(HashMap::new()),
             used_jtis: tokio::sync::RwLock::new(JtiStore::default()),
             jwt_validator,
-            cleanup_interval: Duration::hours(1),
+            cleanup_interval: SignedDuration::from_hours(1),
         }
     }
 
@@ -525,10 +525,9 @@ impl PrivateKeyJwtManager {
         if errors.is_empty() {
             let deadline = claims
                 .exp
-                .saturating_add(config.clock_skew.num_seconds())
+                .saturating_add(config.clock_skew.as_secs())
                 .saturating_add(1);
-            let deadline =
-                DateTime::from_timestamp(deadline, 0).unwrap_or(DateTime::<Utc>::MAX_UTC);
+            let deadline = Timestamp::from_second(deadline).unwrap_or(Timestamp::MAX);
             if let Err(e) = self
                 .claim_jti(
                     &config.client_id,
@@ -589,15 +588,15 @@ impl PrivateKeyJwtManager {
         encoding_key: &EncodingKey,
         algorithm: Algorithm,
     ) -> Result<String> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let claims = PrivateKeyJwtClaims {
             iss: client_id.to_string(),
             sub: client_id.to_string(),
             aud: audience.to_string(),
             jti: uuid::Uuid::new_v4().to_string(),
-            exp: (now + Duration::minutes(5)).timestamp(),
-            iat: Some(now.timestamp()),
-            nbf: Some(now.timestamp()),
+            exp: (now + SignedDuration::from_mins(5)).as_second(),
+            iat: Some(now.as_second()),
+            nbf: Some(now.as_second()),
         };
 
         let header = Header::new(algorithm);
@@ -610,22 +609,22 @@ impl PrivateKeyJwtManager {
     /// kept until its own deadline (`exp` plus the client's clock skew), never for a fixed
     /// interval, so cleanup cannot reopen a replay window.
     pub async fn cleanup_expired_jtis(&self) {
-        self.used_jtis.write().await.sweep(Utc::now());
+        self.used_jtis.write().await.sweep(Timestamp::now());
     }
 
     /// Set the cleanup interval for JTI management
-    pub fn with_cleanup_interval(mut self, interval: Duration) -> Self {
+    pub fn with_cleanup_interval(mut self, interval: SignedDuration) -> Self {
         self.cleanup_interval = interval;
         self
     }
 
     /// Get the current cleanup interval
-    pub fn get_cleanup_interval(&self) -> Duration {
+    pub fn get_cleanup_interval(&self) -> SignedDuration {
         self.cleanup_interval
     }
 
     /// Update the cleanup interval
-    pub fn update_cleanup_interval(&mut self, interval: Duration) {
+    pub fn update_cleanup_interval(&mut self, interval: SignedDuration) {
         self.cleanup_interval = interval;
     }
 
@@ -656,12 +655,12 @@ impl PrivateKeyJwtManager {
             .values()
             .map(|c| c.max_jwt_lifetime + c.clock_skew + c.clock_skew)
             .max()
-            .unwrap_or_else(Duration::zero);
+            .unwrap_or(SignedDuration::ZERO);
         let retention = self.cleanup_interval.max(longest_acceptance);
 
         // Clean up expired revoked tokens from the validator as well
         let expired_cutoff = std::time::SystemTime::now()
-            .checked_sub(retention.to_std().unwrap_or_default())
+            .checked_sub(std::time::Duration::try_from(retention).unwrap_or_default())
             .unwrap_or_else(std::time::SystemTime::now);
 
         // Clean up expired tokens, ignoring cleanup errors
@@ -768,7 +767,7 @@ impl PrivateKeyJwtManager {
         validation.set_issuer(&[&config.client_id]);
         validation.set_required_spec_claims(&["exp", "aud", "iss", "sub"]);
         validation.validate_nbf = true;
-        validation.leeway = config.clock_skew.num_seconds().max(0) as u64;
+        validation.leeway = config.clock_skew.as_secs().max(0) as u64;
 
         let token_data =
             decode::<ReceivedClaims>(jwt, &decoding_key, &validation).map_err(|e| {
@@ -926,16 +925,16 @@ impl PrivateKeyJwtManager {
         &self,
         client_id: &str,
         jti: &str,
-        deadline: DateTime<Utc>,
+        deadline: Timestamp,
         quota: usize,
     ) -> Result<()> {
         let mut guard = self.used_jtis.write().await;
         let store = &mut *guard;
-        let now = Utc::now();
+        let now = Timestamp::now();
         if store.entries.len() >= JTI_SWEEP_THRESHOLD
-            && store
-                .last_sweep
-                .is_none_or(|at| now - at >= Duration::seconds(JTI_SWEEP_INTERVAL_SECS))
+            && store.last_sweep.is_none_or(|at| {
+                now.duration_since(at) >= SignedDuration::from_secs(JTI_SWEEP_INTERVAL_SECS)
+            })
         {
             store.sweep(now);
         }
@@ -973,7 +972,7 @@ impl PrivateKeyJwtManager {
         errors: &mut Vec<String>,
     ) {
         let now = jiff::Timestamp::now().as_second();
-        let skew = config.clock_skew.num_seconds();
+        let skew = config.clock_skew.as_secs();
 
         // Check expiration
         if claims.exp <= now.saturating_sub(skew) {
@@ -987,7 +986,7 @@ impl PrivateKeyJwtManager {
             errors.push("JWT not yet valid".to_string());
         }
 
-        let max_lifetime = config.max_jwt_lifetime.num_seconds();
+        let max_lifetime = config.max_jwt_lifetime.as_secs();
         match claims.iat {
             Some(iat) => {
                 // Issued at, and the maximum lifetime measured from it
@@ -1057,7 +1056,9 @@ impl PrivateKeyJwtManager {
             ));
         }
 
-        if config.clock_skew < Duration::zero() || config.max_jwt_lifetime <= Duration::zero() {
+        if config.clock_skew < SignedDuration::ZERO
+            || config.max_jwt_lifetime <= SignedDuration::ZERO
+        {
             return Err(fail(
                 "clock_skew must not be negative and max_jwt_lifetime must be positive",
             ));
@@ -1069,8 +1070,8 @@ impl PrivateKeyJwtManager {
                 "max_outstanding_assertions must be between 1 and 100000",
             ));
         }
-        if config.clock_skew > Duration::minutes(10)
-            || config.max_jwt_lifetime > Duration::hours(24)
+        if config.clock_skew > SignedDuration::from_mins(10)
+            || config.max_jwt_lifetime > SignedDuration::from_hours(24)
         {
             return Err(fail(
                 "clock_skew must be at most 10 minutes and max_jwt_lifetime at most 24 hours",
@@ -1095,8 +1096,8 @@ impl Default for ClientJwtConfig {
             client_id: String::new(),
             public_key_jwk: serde_json::json!({}),
             allowed_algorithms: vec![Algorithm::RS256, Algorithm::ES256],
-            max_jwt_lifetime: Duration::minutes(5),
-            clock_skew: Duration::seconds(60),
+            max_jwt_lifetime: SignedDuration::from_mins(5),
+            clock_skew: SignedDuration::from_secs(60),
             expected_audiences: Vec::new(),
             max_outstanding_assertions: DEFAULT_MAX_OUTSTANDING_ASSERTIONS,
         }
@@ -1826,12 +1827,12 @@ mod tests {
         let manager = create_test_manager();
         let negative_skew = ClientJwtConfig::builder("c", key.jwk.clone())
             .audience(TOKEN_ENDPOINT)
-            .clock_skew(Duration::seconds(-5))
+            .clock_skew(SignedDuration::from_secs(-5))
             .build();
         assert!(manager.register_client(negative_skew).await.is_err());
         let zero_lifetime = ClientJwtConfig::builder("c", key.jwk.clone())
             .audience(TOKEN_ENDPOINT)
-            .max_jwt_lifetime(Duration::zero())
+            .max_jwt_lifetime(SignedDuration::ZERO)
             .build();
         assert!(manager.register_client(zero_lifetime).await.is_err());
     }
@@ -1996,7 +1997,7 @@ mod tests {
             let mut jtis = manager.used_jtis.write().await;
             jtis.insert(
                 PrivateKeyJwtManager::jti_key("c", "old_jti"),
-                Utc::now() - Duration::days(2),
+                Timestamp::now() - SignedDuration::from_hours(48),
             );
         }
 
@@ -2012,8 +2013,8 @@ mod tests {
     fn test_client_jwt_config_builder() {
         let config = ClientJwtConfig::builder("builder_client", p256_key().jwk)
             .algorithms(vec![Algorithm::RS256])
-            .max_jwt_lifetime(Duration::minutes(10))
-            .clock_skew(Duration::seconds(30))
+            .max_jwt_lifetime(SignedDuration::from_mins(10))
+            .clock_skew(SignedDuration::from_secs(30))
             .audiences([
                 "https://auth.example.com/token",
                 "https://auth.example.com/par",
@@ -2022,8 +2023,8 @@ mod tests {
 
         assert_eq!(config.client_id, "builder_client");
         assert_eq!(config.allowed_algorithms, vec![Algorithm::RS256]);
-        assert_eq!(config.max_jwt_lifetime, Duration::minutes(10));
-        assert_eq!(config.clock_skew, Duration::seconds(30));
+        assert_eq!(config.max_jwt_lifetime, SignedDuration::from_mins(10));
+        assert_eq!(config.clock_skew, SignedDuration::from_secs(30));
         assert_eq!(config.expected_audiences.len(), 2);
     }
 
@@ -2031,10 +2032,13 @@ mod tests {
     fn test_cleanup_interval_configuration() {
         let jwt_config = crate::security::secure_jwt::SecureJwtConfig::default();
         let jwt_validator = SecureJwtValidator::new(jwt_config).expect("test JWT config");
-        let manager =
-            PrivateKeyJwtManager::new(jwt_validator).with_cleanup_interval(Duration::minutes(30));
+        let manager = PrivateKeyJwtManager::new(jwt_validator)
+            .with_cleanup_interval(SignedDuration::from_mins(30));
 
-        assert_eq!(manager.get_cleanup_interval(), Duration::minutes(30));
+        assert_eq!(
+            manager.get_cleanup_interval(),
+            SignedDuration::from_mins(30)
+        );
     }
 
     #[test]
@@ -2042,11 +2046,17 @@ mod tests {
         let mut manager = create_test_manager();
 
         // Check default value
-        assert_eq!(manager.get_cleanup_interval(), Duration::hours(1));
+        assert_eq!(
+            manager.get_cleanup_interval(),
+            SignedDuration::from_hours(1)
+        );
 
         // Update cleanup interval
-        manager.update_cleanup_interval(Duration::minutes(15));
-        assert_eq!(manager.get_cleanup_interval(), Duration::minutes(15));
+        manager.update_cleanup_interval(SignedDuration::from_mins(15));
+        assert_eq!(
+            manager.get_cleanup_interval(),
+            SignedDuration::from_mins(15)
+        );
     }
 
     #[tokio::test]
@@ -2072,7 +2082,7 @@ mod tests {
         let mut manager = create_test_manager();
 
         // Set a shorter cleanup interval for testing
-        manager.update_cleanup_interval(Duration::minutes(1));
+        manager.update_cleanup_interval(SignedDuration::from_mins(1));
 
         // Add some test JTIs and revoked tokens
         manager
@@ -2090,7 +2100,7 @@ mod tests {
         manager.schedule_automatic_cleanup().await;
 
         // Verify cleanup was executed (this mainly tests that the method runs without errors)
-        assert_eq!(manager.get_cleanup_interval(), Duration::minutes(1));
+        assert_eq!(manager.get_cleanup_interval(), SignedDuration::from_mins(1));
     }
 
     #[tokio::test]
@@ -2098,7 +2108,7 @@ mod tests {
         let mut manager = create_test_manager();
 
         // Set custom cleanup interval
-        manager.update_cleanup_interval(Duration::minutes(30));
+        manager.update_cleanup_interval(SignedDuration::from_mins(30));
 
         manager
             .claim_jti(
@@ -2124,11 +2134,11 @@ mod tests {
             let mut jtis = manager.used_jtis.write().await;
             jtis.insert(
                 PrivateKeyJwtManager::jti_key("c", "recent_jti"),
-                Utc::now() + Duration::minutes(15), // deadline still ahead: kept
+                Timestamp::now() + SignedDuration::from_mins(15), // deadline still ahead: kept
             );
             jtis.insert(
                 PrivateKeyJwtManager::jti_key("c", "old_jti"),
-                Utc::now() - Duration::minutes(45), // deadline passed: dropped
+                Timestamp::now() - SignedDuration::from_mins(45), // deadline passed: dropped
             );
         }
 
@@ -2148,8 +2158,8 @@ mod tests {
 
     // ----- review round -----
 
-    fn in_an_hour() -> DateTime<Utc> {
-        Utc::now() + Duration::hours(1)
+    fn in_an_hour() -> Timestamp {
+        Timestamp::now() + SignedDuration::from_hours(1)
     }
 
     #[tokio::test]
@@ -2301,7 +2311,7 @@ mod tests {
         let key = p256_key();
         let mut manager = registered("c", &key).await;
         // An interval far shorter than the assertion's remaining life.
-        manager.update_cleanup_interval(Duration::milliseconds(1));
+        manager.update_cleanup_interval(SignedDuration::from_millis(1));
         let assertion = sign(&key, Algorithm::ES256, &claims("c", "window"));
         assert!(
             manager
@@ -2320,7 +2330,7 @@ mod tests {
         {
             let mut jtis = manager.used_jtis.write().await;
             for deadline in jtis.values_mut() {
-                *deadline = Utc::now() - Duration::seconds(1);
+                *deadline = Timestamp::now() - SignedDuration::from_secs(1);
             }
         }
         manager.cleanup_expired_jtis().await;
@@ -2331,7 +2341,7 @@ mod tests {
     async fn a_revoked_jti_is_not_forgotten_while_an_assertion_could_still_use_it() {
         let key = p256_key();
         let mut manager = registered("c", &key).await;
-        manager.update_cleanup_interval(Duration::milliseconds(1));
+        manager.update_cleanup_interval(SignedDuration::from_millis(1));
         manager.revoke_jwt_token("revoked-early").unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         manager.schedule_automatic_cleanup().await;
@@ -2427,18 +2437,27 @@ mod tests {
         };
         assert!(
             manager
-                .register_client(build(Duration::minutes(11), Duration::minutes(5)))
+                .register_client(build(
+                    SignedDuration::from_mins(11),
+                    SignedDuration::from_mins(5)
+                ))
                 .await
                 .is_err()
         );
         assert!(
             manager
-                .register_client(build(Duration::seconds(60), Duration::hours(25)))
+                .register_client(build(
+                    SignedDuration::from_secs(60),
+                    SignedDuration::from_hours(25)
+                ))
                 .await
                 .is_err()
         );
         manager
-            .register_client(build(Duration::minutes(10), Duration::hours(24)))
+            .register_client(build(
+                SignedDuration::from_mins(10),
+                SignedDuration::from_hours(24),
+            ))
             .await
             .unwrap();
     }
@@ -2485,7 +2504,10 @@ mod tests {
         {
             let mut jtis = manager.used_jtis.write().await;
             for i in 0..2000 {
-                jtis.insert(format!("old{i}"), Utc::now() - Duration::hours(1));
+                jtis.insert(
+                    format!("old{i}"),
+                    Timestamp::now() - SignedDuration::from_hours(1),
+                );
             }
         }
         manager
@@ -2545,7 +2567,7 @@ mod tests {
         {
             let mut jtis = manager.used_jtis.write().await;
             for deadline in jtis.values_mut() {
-                *deadline = Utc::now() - Duration::seconds(1);
+                *deadline = Timestamp::now() - SignedDuration::from_secs(1);
             }
         }
         manager.cleanup_expired_jtis().await;
@@ -2606,7 +2628,7 @@ mod tests {
     #[tokio::test]
     async fn the_sweep_is_throttled() {
         let manager = create_test_manager();
-        let old = || Utc::now() - Duration::hours(1);
+        let old = || Timestamp::now() - SignedDuration::from_hours(1);
         let fill = |n: usize| {
             let manager = &manager;
             async move {
@@ -2649,7 +2671,7 @@ mod tests {
 
         // ...until the interval has passed.
         manager.used_jtis.write().await.last_sweep =
-            Some(Utc::now() - Duration::seconds(JTI_SWEEP_INTERVAL_SECS + 1));
+            Some(Timestamp::now() - SignedDuration::from_secs(JTI_SWEEP_INTERVAL_SECS + 1));
         manager
             .claim_jti(
                 "c",

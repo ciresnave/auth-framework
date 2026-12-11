@@ -29,7 +29,7 @@
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let config = StepUpConfig::builder()
-//!     .grace_period(chrono::Duration::minutes(10))
+//!     .grace_period(jiff::SignedDuration::from_mins(10))
 //!     .build();
 //! let step_up_manager = SteppedUpAuthManager::new(config);
 //!
@@ -57,7 +57,7 @@
 use crate::errors::{AuthError, Result};
 use crate::server::oidc::oidc_enhanced_ciba::EnhancedCibaManager;
 use crate::server::oidc::oidc_session_management::SessionManager;
-use chrono::{DateTime, Duration, Timelike, Utc};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,7 +70,7 @@ pub struct StepUpConfig {
     /// Supported authentication levels
     pub supported_levels: Vec<AuthenticationLevel>,
     /// Default step-up token lifetime
-    pub default_token_lifetime: Duration,
+    pub default_token_lifetime: SignedDuration,
     /// Maximum authentication level
     pub max_authentication_level: AuthenticationLevel,
     /// Step-up evaluation rules
@@ -84,7 +84,7 @@ pub struct StepUpConfig {
     /// Enable time-based step-up
     pub enable_time_based_stepup: bool,
     /// Step-up grace period
-    pub step_up_grace_period: Duration,
+    pub step_up_grace_period: SignedDuration,
 }
 
 impl Default for StepUpConfig {
@@ -126,7 +126,7 @@ impl Default for StepUpConfig {
                 AuthenticationLevel::High,
                 AuthenticationLevel::Maximum,
             ],
-            default_token_lifetime: Duration::minutes(30),
+            default_token_lifetime: SignedDuration::from_mins(30),
             max_authentication_level: AuthenticationLevel::Maximum,
             evaluation_rules: vec![
                 StepUpRule::new(
@@ -149,7 +149,7 @@ impl Default for StepUpConfig {
             enable_risk_based_stepup: true,
             enable_location_based_stepup: true,
             enable_time_based_stepup: true,
-            step_up_grace_period: Duration::minutes(5),
+            step_up_grace_period: SignedDuration::from_mins(5),
         }
     }
 }
@@ -164,10 +164,10 @@ impl StepUpConfig {
     /// # Example
     /// ```rust,no_run
     /// use auth_framework::server::core::stepped_up_auth::StepUpConfig;
-    /// use chrono::Duration;
+    /// use jiff::SignedDuration;
     ///
     /// let config = StepUpConfig::builder()
-    ///     .grace_period(Duration::minutes(10))
+    ///     .grace_period(SignedDuration::from_mins(10))
     ///     .disable_location_stepup()
     ///     .build();
     /// ```
@@ -185,13 +185,13 @@ pub struct StepUpConfigBuilder {
 
 impl StepUpConfigBuilder {
     /// Set the default token lifetime for step-up tokens.
-    pub fn token_lifetime(mut self, lifetime: Duration) -> Self {
+    pub fn token_lifetime(mut self, lifetime: SignedDuration) -> Self {
         self.inner.default_token_lifetime = lifetime;
         self
     }
 
     /// Set the step-up grace period.
-    pub fn grace_period(mut self, period: Duration) -> Self {
+    pub fn grace_period(mut self, period: SignedDuration) -> Self {
         self.inner.step_up_grace_period = period;
         self
     }
@@ -290,7 +290,7 @@ impl StepUpContext {
             location: None,
             session_id: session_id.into(),
             current_auth_level,
-            auth_time: Utc::now(),
+            auth_time: Timestamp::now(),
             custom_attributes: HashMap::new(),
         }
     }
@@ -308,7 +308,7 @@ impl StepUpContext {
     }
 
     /// Set the authentication time.
-    pub fn with_auth_time(mut self, auth_time: DateTime<Utc>) -> Self {
+    pub fn with_auth_time(mut self, auth_time: Timestamp) -> Self {
         self.auth_time = auth_time;
         self
     }
@@ -455,7 +455,7 @@ pub struct StepUpContext {
     /// Current authentication level
     pub current_auth_level: AuthenticationLevel,
     /// Authentication time
-    pub auth_time: DateTime<Utc>,
+    pub auth_time: Timestamp,
     /// Custom context attributes
     pub custom_attributes: HashMap<String, serde_json::Value>,
 }
@@ -522,7 +522,7 @@ pub struct StepUpEvaluationResult {
     /// Evaluation reason
     pub reason: String,
     /// Grace period expiry (if applicable)
-    pub grace_period_expires: Option<DateTime<Utc>>,
+    pub grace_period_expires: Option<Timestamp>,
 }
 
 /// Step-up authentication request
@@ -541,9 +541,9 @@ pub struct StepUpRequest {
     /// Step-up reason
     pub reason: String,
     /// Request expiry
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Request creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Request status
     pub status: StepUpStatus,
     /// Associated resource
@@ -587,7 +587,7 @@ pub struct StepUpResponse {
     /// Updated session token (if applicable)
     pub session_token: Option<String>,
     /// Token expiry
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Error message (if failed)
     pub error: Option<String>,
 }
@@ -740,8 +740,7 @@ impl SteppedUpAuthManager {
                     .unwrap_or(false),
                 StepUpTrigger::TimeBasedAccess => {
                     // Check if current time is outside normal business hours
-                    let now = Utc::now();
-                    let hour = now.hour();
+                    let hour = TimeZone::UTC.to_datetime(Timestamp::now()).hour();
                     !(9..=17).contains(&hour)
                 }
                 StepUpTrigger::Custom(key, expected_value) => context
@@ -776,7 +775,11 @@ impl SteppedUpAuthManager {
 
         // Check grace period and coordinate with session expiration
         let grace_period_expires = if required {
-            let grace_expiry = Utc::now() + self.config.step_up_grace_period;
+            let grace_expiry = Timestamp::now()
+                .checked_add(self.config.step_up_grace_period)
+                .map_err(|e| {
+                    AuthError::validation(format!("Step-up grace period is too large: {e}"))
+                })?;
 
             // If there's a valid session, coordinate grace period with session expiration
             if let Ok(session_expiry) = self.get_session_expiry(&context.session_id).await {
@@ -833,8 +836,12 @@ impl SteppedUpAuthManager {
             .unwrap_or_default();
 
         let request_id = Uuid::new_v4().to_string();
-        let now = Utc::now();
-        let expires_at = now + self.config.default_token_lifetime;
+        let now = Timestamp::now();
+        let expires_at = now
+            .checked_add(self.config.default_token_lifetime)
+            .map_err(|e| {
+                AuthError::validation(format!("Step-up token lifetime is too large: {e}"))
+            })?;
 
         let step_up_request = StepUpRequest {
             request_id: request_id.clone(),
@@ -896,8 +903,12 @@ impl SteppedUpAuthManager {
             .unwrap_or_default();
 
         let request_id = Uuid::new_v4().to_string();
-        let now = Utc::now();
-        let expires_at = now + self.config.default_token_lifetime;
+        let now = Timestamp::now();
+        let expires_at = now
+            .checked_add(self.config.default_token_lifetime)
+            .map_err(|e| {
+                AuthError::validation(format!("Step-up token lifetime is too large: {e}"))
+            })?;
 
         // Initiate CIBA backchannel authentication
         use crate::server::oidc::oidc_enhanced_ciba::{
@@ -986,7 +997,7 @@ impl SteppedUpAuthManager {
             ));
         }
 
-        if Utc::now() > request.expires_at {
+        if Timestamp::now() > request.expires_at {
             request.status = StepUpStatus::Expired;
             return Err(AuthError::auth_method("step_up", "Request expired"));
         }
@@ -1075,7 +1086,7 @@ impl SteppedUpAuthManager {
     /// ```
     pub async fn cleanup_expired_requests(&self) -> Result<usize> {
         let mut requests = self.active_requests.write().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let initial_count = requests.len();
         requests.retain(|_, request| request.expires_at > now);
@@ -1118,7 +1129,7 @@ impl SteppedUpAuthManager {
         Ok(AuthenticationLevel::Basic)
     }
     /// Get session expiry time from session manager
-    async fn get_session_expiry(&self, session_id: &str) -> Result<DateTime<Utc>> {
+    async fn get_session_expiry(&self, session_id: &str) -> Result<Timestamp> {
         // IMPLEMENTATION FIX: Use real session manager integration
         if session_id.is_empty() {
             return Err(AuthError::auth_method("session", "Invalid session ID"));
@@ -1129,8 +1140,8 @@ impl SteppedUpAuthManager {
             Some(session) => {
                 // Calculate expiry as last_activity + session_timeout
                 let expiry_timestamp = session.last_activity + 3600; // Default 1 hour timeout
-                let expiry_datetime = DateTime::<Utc>::from_timestamp(expiry_timestamp as i64, 0)
-                    .unwrap_or_else(|| Utc::now() + Duration::hours(1));
+                let expiry_datetime = Timestamp::from_second(expiry_timestamp as i64)
+                    .unwrap_or_else(|_| Timestamp::now() + SignedDuration::from_hours(1));
                 Ok(expiry_datetime)
             }
             None => Err(AuthError::auth_method("session", "Session not found")),
@@ -1318,7 +1329,7 @@ impl SteppedUpAuthManager {
     /// ```
     pub async fn cleanup_expired_requests_with_sessions(&self) -> Result<usize> {
         let mut requests = self.active_requests.write().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let initial_count = requests.len();
 
@@ -1466,14 +1477,14 @@ mod tests {
     #[test]
     fn test_step_up_config_builder() {
         let config = StepUpConfig::builder()
-            .grace_period(Duration::minutes(10))
-            .token_lifetime(Duration::hours(1))
+            .grace_period(SignedDuration::from_mins(10))
+            .token_lifetime(SignedDuration::from_hours(1))
             .disable_location_stepup()
             .max_level(AuthenticationLevel::High)
             .build();
 
-        assert_eq!(config.step_up_grace_period, Duration::minutes(10));
-        assert_eq!(config.default_token_lifetime, Duration::hours(1));
+        assert_eq!(config.step_up_grace_period, SignedDuration::from_mins(10));
+        assert_eq!(config.default_token_lifetime, SignedDuration::from_hours(1));
         assert!(!config.enable_location_based_stepup);
         assert!(config.enable_risk_based_stepup); // still on from default
         assert_eq!(config.max_authentication_level, AuthenticationLevel::High);

@@ -31,7 +31,7 @@
 //! ```rust,no_run
 //! use auth_framework::server::security::caep_continuous_access::*;
 //! use auth_framework::server::{SessionManager, BackChannelLogoutManager};
-//! use chrono::Duration;
+//! use jiff::SignedDuration;
 //! use std::sync::Arc;
 //! use async_trait::async_trait;
 //!
@@ -57,7 +57,7 @@
 //! // Initialize CAEP manager (simplified example - in real use, get managers from DI container)
 //! let config = CaepConfig {
 //!     event_stream_url: "wss://events.example.com/caep".to_string(),
-//!     evaluation_interval: Duration::from_std(std::time::Duration::from_secs(30))?,
+//!     evaluation_interval: SignedDuration::from_secs(30),
 //!     auto_revoke: true,
 //!     ..Default::default()
 //! };
@@ -87,7 +87,7 @@ use crate::server::oidc::oidc_backchannel_logout::BackChannelLogoutManager;
 use crate::server::oidc::oidc_session_management::SessionManager;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Timelike, Utc};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -106,7 +106,7 @@ pub struct CaepConfig {
     pub event_stream_url: String,
 
     /// How frequently to evaluate access decisions (default: 30 seconds)
-    pub evaluation_interval: Duration,
+    pub evaluation_interval: SignedDuration,
 
     /// Whether to automatically revoke access on high-risk events
     pub auto_revoke: bool,
@@ -118,7 +118,7 @@ pub struct CaepConfig {
     pub max_concurrent_processors: usize,
 
     /// Event retention period for audit trails
-    pub event_retention_period: Duration,
+    pub event_retention_period: SignedDuration,
 
     /// Cross-system event propagation endpoints
     pub propagation_endpoints: Vec<String>,
@@ -149,11 +149,11 @@ impl Default for CaepConfig {
 
         Self {
             event_stream_url: "wss://localhost:8080/caep/events".to_string(),
-            evaluation_interval: Duration::try_seconds(30).unwrap_or(Duration::zero()),
+            evaluation_interval: SignedDuration::from_secs(30),
             auto_revoke: true,
             auto_revoke_threshold: 0.8,
             max_concurrent_processors: 10,
-            event_retention_period: Duration::try_hours(24).unwrap_or(Duration::zero()),
+            event_retention_period: SignedDuration::from_hours(24),
             propagation_endpoints: Vec::new(),
             evaluation_rules: Vec::new(),
             // Randomly generated at startup. Override with a persisted secret in production
@@ -241,7 +241,7 @@ pub struct CaepEvent {
     pub severity: CaepEventSeverity,
 
     /// When the event occurred
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Source of the event
     pub source: CaepEventSource,
@@ -494,10 +494,10 @@ pub struct CaepEvaluationResult {
     pub required_actions: Vec<CaepRuleAction>,
 
     /// Evaluation timestamp
-    pub evaluated_at: DateTime<Utc>,
+    pub evaluated_at: Timestamp,
 
     /// Next evaluation time
-    pub next_evaluation: DateTime<Utc>,
+    pub next_evaluation: Timestamp,
 }
 
 /// Access decision from CAEP evaluation
@@ -539,16 +539,16 @@ pub struct CaepSessionState {
     pub active_events: Vec<CaepEvent>,
 
     /// Session creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 
     /// Last activity time
-    pub last_activity: DateTime<Utc>,
+    pub last_activity: Timestamp,
 
     /// Whether session is quarantined
     pub is_quarantined: bool,
 
     /// Quarantine end time if applicable
-    pub quarantine_until: Option<DateTime<Utc>>,
+    pub quarantine_until: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for CaepSessionState {
@@ -634,7 +634,7 @@ impl CaepManager {
         logout_manager: Arc<BackChannelLogoutManager>,
     ) -> Result<Self> {
         let (event_broadcaster, _) = broadcast::channel(1000);
-        let evaluation_interval = interval(config.evaluation_interval.to_std().map_err(|e| {
+        let evaluation_interval = interval(std::time::Duration::try_from(config.evaluation_interval).map_err(|e| {
             AuthError::Configuration {
                 message: format!("Invalid evaluation interval: {}", e),
                 help: Some("Provide a valid duration for evaluation interval".to_string()),
@@ -688,8 +688,9 @@ impl CaepManager {
             history.push(event.clone());
 
             // Cleanup old events
-            let retention_cutoff = Utc::now() - self.config.event_retention_period;
-            history.retain(|e| e.timestamp >= retention_cutoff);
+            let now = Timestamp::now();
+            history
+                .retain(|e| now.duration_since(e.timestamp) <= self.config.event_retention_period);
         }
 
         // Broadcast event
@@ -754,7 +755,7 @@ impl CaepManager {
         // Determine access decision
         let access_decision = self.determine_access_decision(risk_score, &required_actions);
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         Ok(CaepEvaluationResult {
             subject: subject.to_string(),
             access_decision,
@@ -762,7 +763,9 @@ impl CaepManager {
             triggered_rules,
             required_actions,
             evaluated_at: now,
-            next_evaluation: now + self.config.evaluation_interval,
+            next_evaluation: now
+                .checked_add(self.config.evaluation_interval)
+                .unwrap_or(Timestamp::MAX),
         })
     }
 
@@ -933,7 +936,7 @@ impl CaepManager {
             "iss": logout_request.iss,
             "sub": logout_request.sub,
             "aud": ["caep-manager"],
-            "exp": (chrono::Utc::now() + chrono::Duration::minutes(5)).timestamp(),
+            "exp": (Timestamp::now() + SignedDuration::from_mins(5)).as_second(),
             "iat": jiff::Timestamp::now().as_second(),
             "jti": uuid::Uuid::new_v4().to_string(),
             "sid": logout_request.sid,
@@ -990,7 +993,7 @@ impl CaepManager {
             event_type: CaepEventType::UserLogout, // Use existing event type
             subject: logout_request.sub.clone(),
             session_id: Some(logout_request.session_id.clone()),
-            timestamp: chrono::Utc::now(),
+            timestamp: Timestamp::now(),
             severity: CaepEventSeverity::High,
             source: CaepEventSource {
                 system_id: "caep-manager".to_string(),
@@ -1028,7 +1031,7 @@ impl CaepManager {
     /// Calculate risk score for a subject based on recent events
     async fn calculate_risk_score(&self, subject: &str) -> Result<f32> {
         let history = self.event_history.read().await;
-        let recent_cutoff = Utc::now() - Duration::try_hours(1).unwrap_or(Duration::zero());
+        let recent_cutoff = Timestamp::now() - SignedDuration::from_hours(1);
 
         let recent_events: Vec<_> = history
             .iter()
@@ -1104,18 +1107,18 @@ impl CaepManager {
                     risk_score: event.risk_score,
                     last_evaluation: None,
                     active_events: Vec::new(),
-                    created_at: Utc::now(),
-                    last_activity: Utc::now(),
+                    created_at: Timestamp::now(),
+                    last_activity: Timestamp::now(),
                     is_quarantined: false,
                     quarantine_until: None,
                 });
 
         session_state.risk_score = event.risk_score;
-        session_state.last_activity = Utc::now();
+        session_state.last_activity = Timestamp::now();
         session_state.active_events.push(event.clone());
 
         // Remove old events
-        let cutoff = Utc::now() - Duration::try_hours(1).unwrap_or(Duration::zero());
+        let cutoff = Timestamp::now() - SignedDuration::from_hours(1);
         session_state
             .active_events
             .retain(|e| e.timestamp >= cutoff);
@@ -1185,7 +1188,7 @@ impl CaepManager {
                 }
                 CaepRuleCondition::OutsideBusinessHours { timezone: _ } => {
                     // Simplified: assume business hours are 9 AM - 5 PM UTC
-                    let hour = Utc::now().hour();
+                    let hour = TimeZone::UTC.to_datetime(Timestamp::now()).hour();
                     if (9..17).contains(&hour) {
                         return Ok(false);
                     }
@@ -1319,8 +1322,9 @@ impl CaepManager {
     /// Quarantine a session
     async fn quarantine_session(&self, subject: &str, duration_minutes: u32) -> Result<()> {
         let mut sessions = self.sessions.write().await;
-        let quarantine_until =
-            Utc::now() + Duration::try_minutes(duration_minutes as i64).unwrap_or(Duration::zero());
+        let quarantine_until = Timestamp::now()
+            .checked_add(SignedDuration::from_mins(i64::from(duration_minutes)))
+            .unwrap_or(Timestamp::MAX);
 
         // Update CAEP session state
         let mut quarantined_session_ids = Vec::new();
@@ -1505,7 +1509,7 @@ mod tests {
             event_type: CaepEventType::RiskScoreChange,
             subject: "user123".to_string(),
             severity: CaepEventSeverity::High,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             source: CaepEventSource {
                 system_id: "risk_engine".to_string(),
                 source_type: "ml_model".to_string(),

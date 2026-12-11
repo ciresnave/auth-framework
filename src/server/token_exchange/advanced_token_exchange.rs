@@ -97,7 +97,7 @@ use crate::server::token_exchange::token_exchange_common::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{DecodingKey, EncodingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -159,7 +159,7 @@ pub struct AdvancedTokenExchangeConfig {
     pub enable_context_preservation: bool,
 
     /// Default token lifetime for exchanged tokens
-    pub default_token_lifetime: Duration,
+    pub default_token_lifetime: SignedDuration,
 
     /// Supported subject token types
     pub supported_subject_token_types: Vec<String>,
@@ -224,7 +224,7 @@ impl Default for AdvancedTokenExchangeConfig {
             max_delegation_depth: 3,
             require_audit_trail: true,
             enable_context_preservation: true,
-            default_token_lifetime: Duration::try_hours(1).unwrap_or(Duration::zero()),
+            default_token_lifetime: SignedDuration::from_hours(1),
             supported_subject_token_types: vec![
                 "urn:ietf:params:oauth:token-type:jwt".to_string(),
                 "urn:ietf:params:oauth:token-type:access_token".to_string(),
@@ -349,7 +349,7 @@ pub struct DelegationLink {
     pub delegatee: String,
 
     /// Timestamp of delegation
-    pub delegated_at: DateTime<Utc>,
+    pub delegated_at: Timestamp,
 
     /// Reason for delegation
     pub delegation_reason: String,
@@ -366,7 +366,7 @@ pub struct DelegationLink {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DelegationRestriction {
     /// Time-based restriction
-    TimeLimit { expires_at: DateTime<Utc> },
+    TimeLimit { expires_at: Timestamp },
 
     /// Usage count restriction
     UsageLimit { max_uses: u32, current_uses: u32 },
@@ -397,7 +397,7 @@ pub struct ExchangeRequestMetadata {
     pub ip_address: Option<String>,
 
     /// Request timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Request headers
     pub headers: HashMap<String, String>,
@@ -553,7 +553,7 @@ pub enum PolicyAction {
     RestrictScopes { allowed_scopes: Vec<String> },
 
     /// Apply token lifetime restrictions
-    RestrictLifetime { max_lifetime: Duration },
+    RestrictLifetime { max_lifetime: SignedDuration },
 
     /// Custom action
     Custom {
@@ -674,7 +674,7 @@ pub struct ExchangeAuditInfo {
     pub exchange_id: Uuid,
 
     /// Exchange timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Exchange type performed
     pub exchange_type: TokenExchangeType,
@@ -763,7 +763,7 @@ pub struct TokenInfo {
     pub scopes: Vec<String>,
 
     /// Token expiration
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 
     /// Token metadata
     pub metadata: HashMap<String, serde_json::Value>,
@@ -1278,7 +1278,7 @@ impl AdvancedTokenExchangeManager {
     ) -> Result<ExchangeAuditInfo> {
         Ok(ExchangeAuditInfo {
             exchange_id: Uuid::new_v4(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             exchange_type,
             subject_info: _subject_info.clone(),
             actor_info: actor_info.clone(),
@@ -1288,7 +1288,7 @@ impl AdvancedTokenExchangeManager {
     }
 
     /// Clean up old audit entries
-    pub async fn cleanup_old_audit_entries(&self, older_than: DateTime<Utc>) -> usize {
+    pub async fn cleanup_old_audit_entries(&self, older_than: Timestamp) -> usize {
         let mut audit_log = self.exchange_audit.write().await;
         let original_len = audit_log.len();
 
@@ -1308,7 +1308,7 @@ impl AdvancedTokenExchangeManager {
             "iss": "advanced-token-exchange",
             "sub": audit_info.subject_info.subject,
             "aud": "audit-verification",
-            "exp": (Utc::now() + Duration::seconds(3600)).timestamp(),
+            "exp": (Timestamp::now() + SignedDuration::from_secs(3600)).as_second(),
             "iat": jiff::Timestamp::now().as_second(),
             "exchange_id": audit_info.exchange_id,
             "exchange_type": audit_info.exchange_type,
@@ -1346,7 +1346,7 @@ impl AdvancedTokenExchangeManager {
         let claims = json!({
             "iss": "advanced-token-exchange",
             "aud": "delegation-context",
-            "exp": (Utc::now() + Duration::seconds(1800)).timestamp(), // 30 minutes
+            "exp": (Timestamp::now() + SignedDuration::from_secs(1800)).as_second(), // 30 minutes
             "iat": jiff::Timestamp::now().as_second(),
             "transaction_id": context.transaction_id,
             "delegation_chain_length": context.delegation_chain.len(),
@@ -1515,10 +1515,9 @@ impl TokenExchangeService for AdvancedTokenExchangeManager {
                             .map(|s| s.to_string()),
                         audience: Self::audiences_of(&claims),
                         scopes,
-                        expires_at: claims.get("exp").and_then(|v| v.as_i64()).and_then(|exp| {
-                            use chrono::{TimeZone, Utc};
-                            Utc.timestamp_opt(exp, 0).single()
-                        }),
+                        expires_at: claims.get("exp").and_then(|v| v.as_i64()).and_then(
+                            crate::server::token_exchange::token_exchange_common::expiry_from_claim,
+                        ),
                         metadata: claims
                             .as_object()
                             .unwrap_or(&serde_json::Map::new())
@@ -1680,7 +1679,7 @@ mod tests {
         // Test audit info creation and signing
         let audit_info = ExchangeAuditInfo {
             exchange_id: Uuid::new_v4(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             exchange_type: TokenExchangeType::Delegation,
             subject_info: SubjectInfo {
                 subject: "test_user".to_string(),
@@ -1758,7 +1757,7 @@ mod tests {
         let link = DelegationLink {
             delegator: "service_a".to_string(),
             delegatee: "service_b".to_string(),
-            delegated_at: Utc::now(),
+            delegated_at: Timestamp::now(),
             delegation_reason: "API call forwarding".to_string(),
             delegated_scopes: vec!["read".to_string(), "write".to_string()],
             restrictions: Vec::new(),
@@ -1860,7 +1859,7 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
             .expect("valid RSA private key PEM");
         let claims = serde_json::json!({
             "sub": "user-123",
-            "exp": (Utc::now() + Duration::minutes(5)).timestamp(),
+            "exp": (Timestamp::now() + SignedDuration::from_mins(5)).as_second(),
         });
         let token = encode(&Header::new(Algorithm::RS256), &claims, &encoding_key)
             .expect("signing with the manager's own key must succeed");
@@ -1882,7 +1881,7 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
                 .expect("valid RSA private key PEM");
         let claims = serde_json::json!({
             "sub": "attacker-controlled-subject",
-            "exp": (Utc::now() + Duration::minutes(5)).timestamp(),
+            "exp": (Timestamp::now() + SignedDuration::from_mins(5)).as_second(),
         });
         let forged_token = encode(&Header::new(Algorithm::RS256), &claims, &attacker_key)
             .expect("signing with the attacker's own key must succeed");
@@ -1914,7 +1913,7 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
         let forged_claims = serde_json::json!({
             "sub": "attacker",
             "iss": "https://auth.example.com", // a name on the trusted list
-            "exp": (Utc::now() + Duration::minutes(5)).timestamp(),
+            "exp": (Timestamp::now() + SignedDuration::from_mins(5)).as_second(),
         });
         let forged_token = encode(
             &Header::new(Algorithm::RS256),
@@ -1963,7 +1962,7 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
             .expect("valid RSA private key PEM");
         let claims = serde_json::json!({
             "sub": "user-123",
-            "exp": (Utc::now() - Duration::minutes(5)).timestamp(),
+            "exp": (Timestamp::now() - SignedDuration::from_mins(5)).as_second(),
         });
         let expired_token = encode(&Header::new(Algorithm::RS256), &claims, &encoding_key)
             .expect("signing must succeed");
@@ -1981,8 +1980,8 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
             .expect("valid RSA private key PEM");
         let claims = serde_json::json!({
             "sub": "user-123",
-            "exp": (Utc::now() + Duration::minutes(10)).timestamp(),
-            "nbf": (Utc::now() + Duration::minutes(5)).timestamp(), // not valid yet
+            "exp": (Timestamp::now() + SignedDuration::from_mins(10)).as_second(),
+            "nbf": (Timestamp::now() + SignedDuration::from_mins(5)).as_second(), // not valid yet
         });
         let not_yet_valid_token = encode(&Header::new(Algorithm::RS256), &claims, &encoding_key)
             .expect("signing must succeed");
@@ -2007,7 +2006,7 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
         let hmac_key = EncodingKey::from_secret(INTROSPECT_TEST_PUBLIC_KEY_PEM.as_bytes());
         let claims = serde_json::json!({
             "sub": "attacker",
-            "exp": (Utc::now() + Duration::minutes(5)).timestamp(),
+            "exp": (Timestamp::now() + SignedDuration::from_mins(5)).as_second(),
         });
         let confused_token = encode(&Header::new(Algorithm::HS256), &claims, &hmac_key)
             .expect("HS256 signing must succeed");
@@ -2048,7 +2047,7 @@ B29cp6/xsQallnwW/39X0GHoAPa7VWKVnV2LOALXNOZ9uXnfClLBKORJYVAHo0E9\n\
         let manager = make_introspection_test_manager();
         let key = EncodingKey::from_rsa_pem(INTROSPECT_TEST_PRIVATE_KEY_PEM.as_bytes())
             .expect("valid RSA private key PEM");
-        let exp = (Utc::now() + Duration::minutes(5)).timestamp();
+        let exp = (Timestamp::now() + SignedDuration::from_mins(5)).as_second();
         let mint = |aud: serde_json::Value| {
             encode(
                 &Header::new(Algorithm::RS256),

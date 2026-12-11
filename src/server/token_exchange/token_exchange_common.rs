@@ -13,7 +13,7 @@
 
 use crate::errors::{AuthError, Result};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -63,13 +63,21 @@ pub struct TokenValidationResult {
     pub scopes: Vec<String>,
 
     /// Token expiration time
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 
     /// Additional token metadata
     pub metadata: HashMap<String, serde_json::Value>,
 
     /// Validation errors/warnings
     pub validation_messages: Vec<String>,
+}
+
+/// A JWT `exp` claim as a [`Timestamp`]. A value past jiff's maximum becomes
+/// [`Timestamp::MAX`], so a far-future expiry is not reported as having none.
+pub(crate) fn expiry_from_claim(exp: i64) -> Option<Timestamp> {
+    Timestamp::from_second(exp)
+        .ok()
+        .or_else(|| (exp > 0).then_some(Timestamp::MAX))
 }
 
 /// Capabilities of a token exchange service

@@ -54,7 +54,7 @@ use crate::errors::{AuthError, Result};
 use crate::security::secure_jwt::{SecureJwtClaims, SecureJwtConfig, SecureJwtValidator};
 use crate::server::oidc::oidc_response_modes::ResponseMode;
 use crate::server::oidc::oidc_session_management::SessionManager;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{DecodingKey, EncodingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -68,7 +68,7 @@ pub struct EnhancedCibaConfig {
     /// Supported authentication modes
     pub supported_modes: Vec<AuthenticationMode>,
     /// Default authentication request expiry
-    pub default_auth_req_expiry: Duration,
+    pub default_auth_req_expiry: SignedDuration,
     /// Maximum polling interval
     pub max_polling_interval: u64,
     /// Minimum polling interval
@@ -148,7 +148,7 @@ impl Default for EnhancedCibaConfig {
                 AuthenticationMode::Ping,
                 AuthenticationMode::Push,
             ],
-            default_auth_req_expiry: Duration::minutes(10),
+            default_auth_req_expiry: SignedDuration::from_mins(10),
             max_polling_interval: 60,
             min_polling_interval: 2,
             enable_consent: true,
@@ -207,7 +207,7 @@ impl EnhancedCibaConfigBuilder {
     }
 
     /// Set default auth request expiry duration.
-    pub fn default_auth_req_expiry(mut self, expiry: Duration) -> Self {
+    pub fn default_auth_req_expiry(mut self, expiry: SignedDuration) -> Self {
         self.inner.default_auth_req_expiry = expiry;
         self
     }
@@ -314,9 +314,9 @@ pub struct EnhancedCibaAuthRequest {
     /// when delivering ping/push notifications.
     pub client_notification_token: Option<String>,
     /// Request expiry time
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Request creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Current request status
     pub status: CibaRequestStatus,
     /// Associated session ID
@@ -476,9 +476,9 @@ pub struct DeviceBinding {
     /// Binding method (certificate, key, biometric, etc.)
     pub binding_method: DeviceBindingMethod,
     /// Binding creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Binding expiry
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Device fingerprint hash
     pub device_fingerprint: Option<String>,
     /// Challenge used for binding verification
@@ -535,9 +535,9 @@ pub struct ConsentInfo {
     /// Scopes consented to
     pub consented_scopes: Vec<String>,
     /// Consent expiry
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Consent creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Consent status
@@ -770,8 +770,10 @@ impl EnhancedCibaManager {
         }
 
         let auth_req_id = Uuid::new_v4().to_string();
-        let now = Utc::now();
-        let expires_at = now + self.config.default_auth_req_expiry;
+        let now = Timestamp::now();
+        let expires_at = now
+            .checked_add(self.config.default_auth_req_expiry)
+            .map_err(|e| AuthError::validation(format!("CIBA request expiry out of range: {e}")))?;
 
         // Create device binding if enabled
         let device_binding = if self.config.enable_device_binding {
@@ -836,7 +838,7 @@ impl EnhancedCibaManager {
             None
         };
 
-        let expires_in = (expires_at - now).num_seconds() as u64;
+        let expires_in = expires_at.duration_since(now).as_secs() as u64;
 
         Ok(EnhancedCibaAuthResponse {
             auth_req_id,
@@ -855,7 +857,7 @@ impl EnhancedCibaManager {
             .ok_or_else(|| AuthError::auth_method("ciba", "Authentication request not found"))?;
 
         // Check if request has expired
-        if Utc::now() > request.expires_at {
+        if Timestamp::now() > request.expires_at {
             request.status = CibaRequestStatus::Expired;
             return Err(AuthError::auth_method(
                 "ciba",
@@ -1058,7 +1060,7 @@ impl EnhancedCibaManager {
     ) -> Result<()> {
         let notification_data = serde_json::json!({
             "auth_req_id": auth_req_id,
-            "timestamp": Utc::now(),
+            "timestamp": Timestamp::now(),
             "issuer": self.config.issuer,
         });
 
@@ -1133,7 +1135,7 @@ impl EnhancedCibaManager {
         &self,
         request: &EnhancedCibaAuthRequest,
     ) -> Result<CibaTokenResponse> {
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let jti_access = Uuid::new_v4().to_string();
         let jti_id = Uuid::new_v4().to_string();
         let jti_refresh = Uuid::new_v4().to_string();
@@ -1146,9 +1148,9 @@ impl EnhancedCibaManager {
             sub: subject.clone(),
             iss: self.config.issuer.clone(),
             aud: request.client_id.clone(),
-            exp: (now.timestamp() + self.config.access_token_lifetime as i64),
-            nbf: now.timestamp(),
-            iat: now.timestamp(),
+            exp: (now.as_second() + self.config.access_token_lifetime as i64),
+            nbf: now.as_second(),
+            iat: now.as_second(),
             jti: jti_access.clone(),
             scope: request.scopes.join(" "),
             typ: "access".to_string(),
@@ -1172,9 +1174,9 @@ impl EnhancedCibaManager {
                 sub: subject.clone(),
                 iss: self.config.issuer.clone(),
                 aud: request.client_id.clone(),
-                exp: (now.timestamp() + self.config.id_token_lifetime as i64),
-                nbf: now.timestamp(),
-                iat: now.timestamp(),
+                exp: (now.as_second() + self.config.id_token_lifetime as i64),
+                nbf: now.as_second(),
+                iat: now.as_second(),
                 jti: jti_id.clone(),
                 scope: "openid".to_string(),
                 typ: "id".to_string(),
@@ -1198,9 +1200,9 @@ impl EnhancedCibaManager {
                 sub: subject,
                 iss: self.config.issuer.clone(),
                 aud: request.client_id.clone(),
-                exp: (now.timestamp() + self.config.refresh_token_lifetime as i64),
-                nbf: now.timestamp(),
-                iat: now.timestamp(),
+                exp: (now.as_second() + self.config.refresh_token_lifetime as i64),
+                nbf: now.as_second(),
+                iat: now.as_second(),
                 jti: jti_refresh.clone(),
                 scope: request.scopes.join(" "),
                 typ: crate::security::secure_jwt::TYP_REFRESH.to_string(),
@@ -1487,7 +1489,7 @@ impl EnhancedCibaManager {
     /// Clean up expired requests
     pub async fn cleanup_expired_requests(&self) -> Result<usize> {
         let mut requests = self.auth_requests.write().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let initial_count = requests.len();
         requests.retain(|_, request| request.expires_at > now);

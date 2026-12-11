@@ -309,7 +309,7 @@ impl CasClient {
 
         let session_id = extract_xml_value(body, "NameID");
         let timestamp = extract_xml_value(body, "IssueInstant")
-            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+            .unwrap_or_else(|| jiff::Timestamp::now().to_string());
 
         Ok(CasSloRequest {
             ticket,
