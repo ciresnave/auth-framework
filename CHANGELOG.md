@@ -5,6 +5,12 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc108] - 2026-12-11
+
+### Fixed
+
+- The standalone server now reads its listen host and port from `SERVER_HOST` / `SERVER_PORT`, or from a `[server]` section, when `[api_server]` does not set them. If either is already present in your environment or configuration file, it now takes effect.
+
 ## [0.5.0-rc107] - 2026-12-11
 
 ### Fixed
