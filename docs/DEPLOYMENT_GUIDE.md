@@ -108,21 +108,33 @@ The installation script creates a sample configuration at:
 ### Minimal Configuration
 
 ```toml
-[server]
+# Top-level settings must stay above the first [section].
+issuer = "authframework"
+
+# "Memory" needs no other setup, but everything is lost when the server stops.
+# To keep data, replace the line below with these three (or set DATABASE_URL):
+#
+#   [storage.Postgres]
+#   connection_string = "postgres://user:password@localhost/authframework"
+#   table_prefix = "auth_"
+storage = "Memory"
+
+[api_server]
 host = "127.0.0.1"
 port = 8080
 
-[storage]
-backend = "sqlite"
-connection_string = "/path/to/data.db"
-
 [security]
+# Generate a secure secret key:
+# openssl rand -base64 32
 secret_key = "GENERATE_A_SECURE_KEY_HERE"
 
-[jwt]
-issuer = "authframework"
-access_token_ttl = 3600
-refresh_token_ttl = 2592000
+[rate_limiting]
+enabled = true
+max_requests = 100  # per minute
+
+[cors]
+enabled = true
+allowed_origins = ["http://localhost:3000", "http://localhost:8080"]
 ```
 
 ### Generate Secure Keys
