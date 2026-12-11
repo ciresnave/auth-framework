@@ -1,0 +1,1 @@
+- Health-check timestamps in `api::health` are now produced with `jiff` (RFC 3339, `Z` suffix) instead of `chrono`.
