@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Parsed assertion fields: `(subject, issuer, audience, not_before, not_on_or_after, claims)`.
-#[cfg(any(feature = "saml", test))]
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 type ParsedAssertion = (
     String,
     String,
@@ -475,7 +475,7 @@ impl WsFederationClient {
 // ─── XML Parsing Helpers ─────────────────────────────────────────────────────
 
 /// Parse a SAML 2.0 assertion.
-#[cfg(any(feature = "saml", test))]
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn parse_saml20_assertion(xml: &str) -> Result<ParsedAssertion> {
     let subject = extract_xml_text(xml, "NameID")
         .or_else(|| extract_xml_text(xml, "saml:NameID"))
@@ -489,15 +489,7 @@ fn parse_saml20_assertion(xml: &str) -> Result<ParsedAssertion> {
         .or_else(|| extract_xml_text(xml, "saml:Audience"))
         .unwrap_or_default();
 
-    let not_before = extract_xml_attr_val(xml, "Conditions", "NotBefore")
-        .or_else(|| extract_xml_attr_val(xml, "saml:Conditions", "NotBefore"))
-        .and_then(|s| parse_iso_timestamp(&s))
-        .unwrap_or(0);
-
-    let not_on_or_after = extract_xml_attr_val(xml, "Conditions", "NotOnOrAfter")
-        .or_else(|| extract_xml_attr_val(xml, "saml:Conditions", "NotOnOrAfter"))
-        .and_then(|s| parse_iso_timestamp(&s))
-        .unwrap_or(u64::MAX);
+    let (not_before, not_on_or_after) = parse_time_conditions(xml)?;
 
     let claims = extract_saml_attributes(xml);
 
@@ -512,7 +504,7 @@ fn parse_saml20_assertion(xml: &str) -> Result<ParsedAssertion> {
 }
 
 /// Parse a SAML 1.1 assertion.
-#[cfg(feature = "saml")]
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn parse_saml11_assertion(xml: &str) -> Result<ParsedAssertion> {
     let subject = extract_xml_text(xml, "NameIdentifier")
         .or_else(|| extract_xml_text(xml, "saml:NameIdentifier"))
@@ -526,15 +518,7 @@ fn parse_saml11_assertion(xml: &str) -> Result<ParsedAssertion> {
         .or_else(|| extract_xml_text(xml, "saml:Audience"))
         .unwrap_or_default();
 
-    let not_before = extract_xml_attr_val(xml, "Conditions", "NotBefore")
-        .or_else(|| extract_xml_attr_val(xml, "saml:Conditions", "NotBefore"))
-        .and_then(|s| parse_iso_timestamp(&s))
-        .unwrap_or(0);
-
-    let not_on_or_after = extract_xml_attr_val(xml, "Conditions", "NotOnOrAfter")
-        .or_else(|| extract_xml_attr_val(xml, "saml:Conditions", "NotOnOrAfter"))
-        .and_then(|s| parse_iso_timestamp(&s))
-        .unwrap_or(u64::MAX);
+    let (not_before, not_on_or_after) = parse_time_conditions(xml)?;
 
     let claims = extract_saml_attributes(xml);
 
@@ -546,6 +530,63 @@ fn parse_saml11_assertion(xml: &str) -> Result<ParsedAssertion> {
         not_on_or_after,
         claims,
     ))
+}
+
+/// `(not_before, not_on_or_after)` from the assertion's own `Conditions` and
+/// `SubjectConfirmationData`, in Unix seconds.
+///
+/// An absent bound is open (`0`, `u64::MAX`). A bound that is present but cannot be read is an
+/// error, as is XML that cannot be read or whose root is not an `Assertion`.
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
+fn parse_time_conditions(xml: &str) -> Result<(u64, u64)> {
+    use quick_xml::events::Event;
+
+    let unreadable = |what: &str| AuthError::validation(format!("Unreadable assertion {what}"));
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let (mut not_before, mut not_on_or_after) = (0, u64::MAX);
+    // Elements open around the current one: the assertion's children are at depth 1.
+    let mut depth = 0usize;
+    loop {
+        let (element, opens) = match reader.read_event().map_err(|_| unreadable("XML"))? {
+            Event::Start(element) => (element, true),
+            Event::Empty(element) => (element, false),
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            Event::Eof => return Ok((not_before, not_on_or_after)),
+            _ => continue,
+        };
+        let name = element.local_name();
+        if depth == 0 && name.as_ref() != "Assertion" {
+            return Err(unreadable("root element"));
+        }
+        // `Conditions` is a child of the assertion; `SubjectConfirmationData` sits under
+        // `Subject/SubjectConfirmation`.
+        if matches!(
+            (depth, name.as_ref()),
+            (1, "Conditions") | (3, "SubjectConfirmationData")
+        ) {
+            for attribute in element.attributes() {
+                let attribute = attribute.map_err(|_| unreadable("time bounds"))?;
+                if attribute.key.as_namespace_binding().is_some() {
+                    continue;
+                }
+                let time = |name: &str| {
+                    parse_iso_timestamp(&attribute.value).ok_or_else(|| unreadable(name))
+                };
+                // Should there be several, the narrowest window applies.
+                match attribute.key.local_name().as_ref() {
+                    "NotBefore" => not_before = not_before.max(time("NotBefore")?),
+                    "NotOnOrAfter" => not_on_or_after = not_on_or_after.min(time("NotOnOrAfter")?),
+                    _ => {}
+                }
+            }
+        }
+        if opens {
+            depth += 1;
+        }
+    }
 }
 
 /// Extract text content from an XML element.
@@ -589,7 +630,7 @@ fn extract_xml_attr_val(xml: &str, tag: &str, attr: &str) -> Option<String> {
 }
 
 /// Extract SAML attribute statements.
-#[cfg(any(feature = "saml", test))]
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn extract_saml_attributes(xml: &str) -> HashMap<String, Vec<String>> {
     let mut attrs = HashMap::new();
 
@@ -644,7 +685,7 @@ fn extract_inline_attr(tag: &str, attr: &str) -> Option<String> {
 }
 
 /// Extract <AttributeValue> elements from an attribute block.
-#[cfg(any(feature = "saml", test))]
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn extract_attribute_values(block: &str) -> Vec<String> {
     let mut values = Vec::new();
     let mut pos = 0;
@@ -680,11 +721,12 @@ fn extract_attribute_values(block: &str) -> Vec<String> {
 }
 
 /// Parse an ISO 8601 timestamp to Unix epoch seconds.
-#[cfg(any(feature = "saml", test))]
+#[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn parse_iso_timestamp(s: &str) -> Option<u64> {
     chrono::DateTime::parse_from_rfc3339(s)
         .ok()
-        .map(|dt| dt.timestamp() as u64)
+        // Times before 1970 count as 1970.
+        .map(|dt| dt.timestamp().max(0) as u64)
 }
 
 /// Parse federation metadata XML.
@@ -880,6 +922,7 @@ mod tests {
         assert!(url.contains("wa=wsignout1.0"));
     }
 
+    #[cfg(feature = "quick-xml")]
     #[test]
     fn test_parse_saml20_assertion() {
         let xml = r#"
@@ -908,6 +951,99 @@ mod tests {
         assert_eq!(issuer, "https://idp.example.com");
         assert_eq!(audience, "https://app.example.com");
         assert!(claims.contains_key("email"));
+    }
+
+    /// `(not_before, not_on_or_after)` as both assertion parsers read them from `conditions`.
+    #[cfg(feature = "quick-xml")]
+    fn parsed_times(conditions: &str) -> [Result<(u64, u64)>; 2] {
+        let xml = format!("<saml:Assertion>{conditions}</saml:Assertion>");
+        [parse_saml20_assertion(&xml), parse_saml11_assertion(&xml)]
+            .map(|parsed| parsed.map(|p| (p.3, p.4)))
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn unreadable_not_before_is_refused() {
+        for value in ["", "soon", "2024-01-01", "2024-13-01T00:00:00Z"] {
+            for parsed in parsed_times(&format!(r#"<saml:Conditions NotBefore="{value}"/>"#)) {
+                assert!(parsed.is_err(), "accepted NotBefore {value:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn unreadable_not_on_or_after_is_refused() {
+        for value in ["", "never", "2034-01-01", "2034-13-01T00:00:00Z"] {
+            for parsed in parsed_times(&format!(r#"<saml:Conditions NotOnOrAfter="{value}"/>"#)) {
+                assert!(parsed.is_err(), "accepted NotOnOrAfter {value:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn time_conditions_are_read_in_any_xml_spelling() {
+        for conditions in [
+            r#"<saml:Conditions NotBefore="1970-01-01T00:01:00Z" NotOnOrAfter="1970-01-01T00:02:00Z"/>"#,
+            r#"<saml2:Conditions NotBefore = '1970-01-01T00:01:00Z' NotOnOrAfter = '1970-01-01T00:02:00Z'/>"#,
+            r#"<Conditions NotBefore="1970-01-01T00:01:00Z" NotOnOrAfter="1970-01-01T00:02:00Z"></Conditions>"#,
+        ] {
+            for parsed in parsed_times(conditions) {
+                assert_eq!(parsed.unwrap(), (60, 120), "{conditions}");
+            }
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn absent_and_pre_epoch_time_conditions() {
+        for parsed in parsed_times("<saml:Conditions/>") {
+            assert_eq!(parsed.unwrap(), (0, u64::MAX));
+        }
+        // Times before 1970 count as 1970.
+        for parsed in parsed_times(r#"<saml:Conditions NotOnOrAfter="1969-01-01T00:00:00Z"/>"#) {
+            assert_eq!(parsed.unwrap().1, 0);
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn time_conditions_need_an_assertion_root() {
+        let conditions = r#"<saml:Conditions NotOnOrAfter="1970-01-01T00:02:00Z"/>"#;
+        for xml in [
+            format!("<Response><saml:Assertion>{conditions}</saml:Assertion></Response>"),
+            conditions.to_string(),
+        ] {
+            assert!(parse_time_conditions(&xml).is_err(), "accepted {xml}");
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn prefixed_time_attributes_are_read() {
+        let conditions = r#"<saml:Conditions saml:NotBefore="1970-01-01T00:01:00Z" saml:NotOnOrAfter="1970-01-01T00:02:00Z"/>"#;
+        for parsed in parsed_times(conditions) {
+            assert_eq!(parsed.unwrap(), (60, 120));
+        }
+        // A namespace declaration is not a time bound, whatever prefix it binds.
+        for parsed in parsed_times(r#"<saml:Conditions xmlns:NotBefore="urn:example"/>"#) {
+            assert_eq!(parsed.unwrap(), (0, u64::MAX));
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn subject_confirmation_times_narrow_the_window() {
+        let subject = r#"<saml:Subject><saml:SubjectConfirmation><saml:SubjectConfirmationData NotBefore="1970-01-01T00:01:00Z" NotOnOrAfter="1970-01-01T00:02:00Z"/></saml:SubjectConfirmation></saml:Subject>"#;
+        let wide = r#"<saml:Conditions NotBefore="1970-01-01T00:00:30Z" NotOnOrAfter="1970-01-01T00:03:00Z"/>"#;
+        for parsed in parsed_times(&format!("{subject}{wide}")) {
+            assert_eq!(parsed.unwrap(), (60, 120));
+        }
+        let unreadable = subject.replace("1970-01-01T00:02:00Z", "never");
+        for parsed in parsed_times(&unreadable) {
+            assert!(parsed.is_err());
+        }
     }
 
     #[test]

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 0.6.0-rc360 -- **WS-Federation assertion time parsing is more consistent.** Time bounds are now also read from `SubjectConfirmationData` and from namespace-prefixed attributes, the narrowest window applies, and input whose root element is not an `Assertion` is rejected.
+- 0.6.0-rc359 -- WS-Federation sign-in now rejects an assertion whose `NotBefore` or `NotOnOrAfter` condition cannot be read, and reads these conditions in any XML spelling (namespace prefix, quoting, spacing).
 - 0.6.0-rc358 -- **Require `lettre` 0.11.26 or later.** Fixes RUSTSEC-2026-0665 through RUSTSEC-2026-0669 in the SMTP dependency (the `smtp` feature). The manifest minimum is raised so that downstream builds get the fix too.
 - 0.6.0-rc357 -- **Tighten user deletion.**
 - 0.6.0-rc356 -- **Breaking: `AuthFramework::use_key_store` requires a refresh interval above zero and under ten minutes.** Other values return a configuration error; `use_key_store_with_max_staleness` takes another bound. A `KeyRing` signs, verifies and publishes only within its staleness bound. `POST /admin/users` treats the requested roles and active state as part of creating the account.

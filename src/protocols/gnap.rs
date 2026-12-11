@@ -2310,6 +2310,11 @@ impl GnapService {
     /// key. A transaction that uses a finish method continues only with the one-time
     /// `interact_ref` that [`Self::approve_transaction`] returned. The continuation token is
     /// **rotated on every successful call**, preventing replay of old continuation responses.
+    ///
+    /// `interact_hash` is optional and normally `None`. In RFC 9635 the interaction hash goes to
+    /// the client, which verifies it (section 4.2.3); the continuation request carries only the
+    /// interaction reference (section 5.1). A hash passed here with a reference is also checked,
+    /// as an extra this library offers, and leaving it out is not an error.
     pub async fn continue_transaction_with_proof(
         &self,
         dpop: &DpopManager,
@@ -2364,7 +2369,8 @@ impl GnapService {
             return Err(AuthError::validation(INVALID_CONTINUATION));
         }
 
-        // If interaction hash is provided, verify it (draft §4.2.3). This runs before the
+        // If the caller also passed an interaction hash (not part of the RFC 9635 continuation
+        // request), check it against the section 4.2.3 computation. This runs before the
         // token is rotated, so a request that fails the check leaves the holder's token usable.
         if let (Some(hash), Some(iref)) = (interact_hash, interact_ref) {
             let server_nonce = txn.interact_nonce.as_deref().ok_or_else(|| {
