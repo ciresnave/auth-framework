@@ -153,7 +153,11 @@ openssl rand -base64 32
 
 ### Environment Variables
 
-You can also configure using environment variables:
+You can also configure using environment variables.
+
+The listen address is taken from the first of these that sets it: `--host`/`--port`; `[api_server]` (in the file, or
+`AUTH_FRAMEWORK_API_SERVER__HOST`/`__PORT`); `SERVER_HOST`/`SERVER_PORT`; `[server]` (in the file, or
+`AUTH_FRAMEWORK_SERVER__HOST`/`__PORT`). With `--env-prefix`, that prefix replaces `AUTH_FRAMEWORK`.
 
 ```bash
 export SERVER_HOST="0.0.0.0"

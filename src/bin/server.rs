@@ -13,7 +13,7 @@ use auth_framework::config::StorageConfig;
 use auth_framework::methods::AuthMethodEnum;
 
 const DEFAULT_ENV_PREFIX: &str = "AUTH_FRAMEWORK";
-const HELP_TEXT: &str = "auth-framework standalone server\n\nUsage:\n  auth-framework [--config <path>] [--env-prefix <prefix>] [--host <host>] [--port <port>]\n\nOptions:\n  -c, --config <path>        Load an explicit configuration file\n      --env-prefix <prefix>  Environment prefix for layered config (default: AUTH_FRAMEWORK)\n      --host <host>          Override the bind host\n  -p, --port <port>          Override the bind port\n  -h, --help                 Show this help text\n  -V, --version              Print the version\n\nEnvironment:\n  JWT_SECRET, DATABASE_URL, REDIS_URL, AUTH_ISSUER, AUTH_AUDIENCE\n  AUTH_FRAMEWORK_API_SERVER__HOST\n  AUTH_FRAMEWORK_API_SERVER__PORT\n  AUTH_FRAMEWORK_API_SERVER__MAX_BODY_SIZE\n  AUTH_FRAMEWORK_API_SERVER__ENABLE_TRACING\n  SERVER_HOST, SERVER_PORT (used when [api_server] does not set them)\n";
+const HELP_TEXT: &str = "auth-framework standalone server\n\nUsage:\n  auth-framework [--config <path>] [--env-prefix <prefix>] [--host <host>] [--port <port>]\n\nOptions:\n  -c, --config <path>        Load an explicit configuration file\n      --env-prefix <prefix>  Environment prefix for layered config (default: AUTH_FRAMEWORK)\n      --host <host>          Override the bind host\n  -p, --port <port>          Override the bind port\n  -h, --help                 Show this help text\n  -V, --version              Print the version\n\nEnvironment:\n  JWT_SECRET, DATABASE_URL, REDIS_URL, AUTH_ISSUER, AUTH_AUDIENCE\n  AUTH_FRAMEWORK_API_SERVER__HOST\n  AUTH_FRAMEWORK_API_SERVER__PORT\n  AUTH_FRAMEWORK_API_SERVER__MAX_BODY_SIZE\n  AUTH_FRAMEWORK_API_SERVER__ENABLE_TRACING\n  AUTH_FRAMEWORK_SERVER__HOST, AUTH_FRAMEWORK_SERVER__PORT (same as [server])\n  SERVER_HOST, SERVER_PORT (used when [api_server] does not set them)\n";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ServerCliArgs {
@@ -196,7 +196,11 @@ fn apply_listen_aliases(
         if let Some(host) = env_var("SERVER_HOST") {
             api_server.host = host.trim().to_string();
         } else if manager.has_key("server.host") {
-            api_server.host = manager.get("server.host")?;
+            let host: String = manager.get("server.host")?;
+            if host.trim().is_empty() {
+                bail!("[server] host must not be empty");
+            }
+            api_server.host = host.trim().to_string();
         }
     }
 
@@ -352,13 +356,68 @@ mod tests {
         assert!(aliased("", &[("SERVER_PORT", "eighty")]).is_err());
     }
 
+    #[test]
+    fn prefixed_server_env_var_wins_over_the_server_section() {
+        // SAFETY: the prefix is used by this test only.
+        unsafe { env::set_var("AF_LISTEN_SRV_SERVER__HOST", "10.9.9.9") };
+        let settings = load_with("[server]\nhost = \"10.0.0.1\"\n", "AF_LISTEN_SRV");
+        assert_eq!(settings.host, "10.9.9.9");
+    }
+
+    #[test]
+    fn prefixed_api_server_env_var_wins_over_the_server_section() {
+        // SAFETY: the prefix is used by this test only.
+        unsafe { env::set_var("AF_LISTEN_API_API_SERVER__HOST", "127.0.0.1") };
+        let manager = LayeredConfigBuilder::new()
+            .without_defaults()
+            .with_env_prefix("AF_LISTEN_API")
+            .build()
+            .expect("config should build");
+        let mut settings = manager.get_auth_settings().expect("auth settings");
+        settings.api_server = manager.get_section::<ApiServerSettings>("api_server").ok();
+        apply_listen_aliases(&manager, &mut settings, |name| {
+            (name == "SERVER_HOST").then(|| "10.0.0.2".to_string())
+        })
+        .expect("aliases should apply");
+        assert_eq!(settings.api_server.unwrap_or_default().host, "127.0.0.1");
+    }
+
+    #[test]
+    fn command_line_wins_over_the_server_section() {
+        let args = ServerCliArgs {
+            host: Some("127.0.0.2".to_string()),
+            port: Some(9494),
+            ..ServerCliArgs::default()
+        };
+        let loaded = load_from("[server]\nhost = \"10.0.0.1\"\nport = 9191\n");
+        let settings = apply_cli_overrides(loaded, &args);
+        assert_eq!(settings.host, "127.0.0.2");
+        assert_eq!(settings.port, 9494);
+    }
+
+    #[test]
+    fn server_section_host_is_trimmed() {
+        let settings =
+            aliased("[server]\nhost = \" 127.0.0.1 \"\n", &[]).expect("aliases should apply");
+        assert_eq!(settings.host, "127.0.0.1");
+    }
+
+    #[test]
+    fn blank_server_section_host_is_an_error() {
+        assert!(aliased("[server]\nhost = \"  \"\n", &[]).is_err());
+    }
+
     fn load_from(toml: &str) -> ApiServerSettings {
+        load_with(toml, "AF_LISTEN_TEST")
+    }
+
+    fn load_with(toml: &str, env_prefix: &str) -> ApiServerSettings {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("config.toml");
         std::fs::write(&path, toml).expect("write config");
         let args = ServerCliArgs {
             config: Some(path),
-            env_prefix: "AF_LISTEN_TEST".to_string(),
+            env_prefix: env_prefix.to_string(),
             ..ServerCliArgs::default()
         };
         load_settings(&args)
