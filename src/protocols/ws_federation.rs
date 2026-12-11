@@ -532,10 +532,11 @@ fn parse_saml11_assertion(xml: &str) -> Result<ParsedAssertion> {
     ))
 }
 
-/// `(not_before, not_on_or_after)` from the assertion's own `Conditions`, in Unix seconds.
+/// `(not_before, not_on_or_after)` from the assertion's own `Conditions` and
+/// `SubjectConfirmationData`, in Unix seconds.
 ///
 /// An absent bound is open (`0`, `u64::MAX`). A bound that is present but cannot be read is an
-/// error, as is XML that cannot be read.
+/// error, as is XML that cannot be read or whose root is not an `Assertion`.
 #[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn parse_time_conditions(xml: &str) -> Result<(u64, u64)> {
     use quick_xml::events::Event;
@@ -556,14 +557,26 @@ fn parse_time_conditions(xml: &str) -> Result<(u64, u64)> {
             Event::Eof => return Ok((not_before, not_on_or_after)),
             _ => continue,
         };
-        if depth == 1 && element.local_name().as_ref() == "Conditions" {
+        let name = element.local_name();
+        if depth == 0 && name.as_ref() != "Assertion" {
+            return Err(unreadable("root element"));
+        }
+        // `Conditions` is a child of the assertion; `SubjectConfirmationData` sits under
+        // `Subject/SubjectConfirmation`.
+        if matches!(
+            (depth, name.as_ref()),
+            (1, "Conditions") | (3, "SubjectConfirmationData")
+        ) {
             for attribute in element.attributes() {
-                let attribute = attribute.map_err(|_| unreadable("Conditions"))?;
+                let attribute = attribute.map_err(|_| unreadable("time bounds"))?;
+                if attribute.key.as_namespace_binding().is_some() {
+                    continue;
+                }
                 let time = |name: &str| {
                     parse_iso_timestamp(&attribute.value).ok_or_else(|| unreadable(name))
                 };
                 // Should there be several, the narrowest window applies.
-                match attribute.key.as_ref() {
+                match attribute.key.local_name().as_ref() {
                     "NotBefore" => not_before = not_before.max(time("NotBefore")?),
                     "NotOnOrAfter" => not_on_or_after = not_on_or_after.min(time("NotOnOrAfter")?),
                     _ => {}
@@ -991,6 +1004,45 @@ mod tests {
         // Times before 1970 count as 1970.
         for parsed in parsed_times(r#"<saml:Conditions NotOnOrAfter="1969-01-01T00:00:00Z"/>"#) {
             assert_eq!(parsed.unwrap().1, 0);
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn time_conditions_need_an_assertion_root() {
+        let conditions = r#"<saml:Conditions NotOnOrAfter="1970-01-01T00:02:00Z"/>"#;
+        for xml in [
+            format!("<Response><saml:Assertion>{conditions}</saml:Assertion></Response>"),
+            conditions.to_string(),
+        ] {
+            assert!(parse_time_conditions(&xml).is_err(), "accepted {xml}");
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn prefixed_time_attributes_are_read() {
+        let conditions = r#"<saml:Conditions saml:NotBefore="1970-01-01T00:01:00Z" saml:NotOnOrAfter="1970-01-01T00:02:00Z"/>"#;
+        for parsed in parsed_times(conditions) {
+            assert_eq!(parsed.unwrap(), (60, 120));
+        }
+        // A namespace declaration is not a time bound, whatever prefix it binds.
+        for parsed in parsed_times(r#"<saml:Conditions xmlns:NotBefore="urn:example"/>"#) {
+            assert_eq!(parsed.unwrap(), (0, u64::MAX));
+        }
+    }
+
+    #[cfg(feature = "quick-xml")]
+    #[test]
+    fn subject_confirmation_times_narrow_the_window() {
+        let subject = r#"<saml:Subject><saml:SubjectConfirmation><saml:SubjectConfirmationData NotBefore="1970-01-01T00:01:00Z" NotOnOrAfter="1970-01-01T00:02:00Z"/></saml:SubjectConfirmation></saml:Subject>"#;
+        let wide = r#"<saml:Conditions NotBefore="1970-01-01T00:00:30Z" NotOnOrAfter="1970-01-01T00:03:00Z"/>"#;
+        for parsed in parsed_times(&format!("{subject}{wide}")) {
+            assert_eq!(parsed.unwrap(), (60, 120));
+        }
+        let unreadable = subject.replace("1970-01-01T00:02:00Z", "never");
+        for parsed in parsed_times(&unreadable) {
+            assert!(parsed.is_err());
         }
     }
 
