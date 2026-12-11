@@ -205,9 +205,10 @@ fn parse_kerberos_time(data: &[u8]) -> Result<u64> {
     if s.len() < 15 || !s.ends_with('Z') {
         return Err(AuthError::validation("Invalid KerberosTime format"));
     }
-    let dt = chrono::NaiveDateTime::parse_from_str(&s[..14], "%Y%m%d%H%M%S")
+    let dt = jiff::civil::DateTime::strptime("%Y%m%d%H%M%S", &s[..14])
         .map_err(|e| AuthError::validation(format!("Invalid KerberosTime: {e}")))?;
-    Ok(dt.and_utc().timestamp() as u64)
+    let epoch = jiff::civil::date(1970, 1, 1).at(0, 0, 0, 0);
+    Ok(epoch.duration_until(dt).as_secs() as u64)
 }
 
 /// Test a single bit in a BIT STRING value (after the unused-bits byte).
@@ -1695,6 +1696,16 @@ fn parse_keytab_entry(data: &[u8], _version: u16) -> Result<KeytabEntry> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kerberos_time_covers_the_whole_four_digit_year_range() {
+        let parse = |s: &str| super::parse_kerberos_time(s.as_bytes()).unwrap();
+        assert_eq!(parse("19700101000000Z"), 0);
+        assert_eq!(parse("20260102030405Z"), 1_767_323_045);
+        // The customary "never expires" value.
+        assert_eq!(parse("99991231235959Z"), 253_402_300_799);
+        assert!(super::parse_kerberos_time(b"2026010203040xZ").is_err());
+    }
+
     use super::*;
 
     /// HMAC-SHA1 test case 1 (RFC 2202): key 0x0b * 20, data "Hi There".

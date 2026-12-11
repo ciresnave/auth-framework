@@ -1,0 +1,1 @@
+**Breaking: WS-Federation and Kerberos times are parsed with `jiff`.** A WS-Federation assertion is now refused if a time bound has more than nine fraction digits or is past `jiff`'s maximum, including 9999-12-31. Kerberos times are read as before.
