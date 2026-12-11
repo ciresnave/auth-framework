@@ -532,10 +532,11 @@ fn parse_saml11_assertion(xml: &str) -> Result<ParsedAssertion> {
     ))
 }
 
-/// `(not_before, not_on_or_after)` from the assertion's own `Conditions`, in Unix seconds.
+/// `(not_before, not_on_or_after)` from the assertion's own `Conditions` and
+/// `SubjectConfirmationData`, in Unix seconds.
 ///
 /// An absent bound is open (`0`, `u64::MAX`). A bound that is present but cannot be read is an
-/// error, as is XML that cannot be read.
+/// error, as is XML that cannot be read or whose root is not an `Assertion`.
 #[cfg(any(feature = "saml", all(test, feature = "quick-xml")))]
 fn parse_time_conditions(xml: &str) -> Result<(u64, u64)> {
     use quick_xml::events::Event;
@@ -556,14 +557,26 @@ fn parse_time_conditions(xml: &str) -> Result<(u64, u64)> {
             Event::Eof => return Ok((not_before, not_on_or_after)),
             _ => continue,
         };
-        if depth == 1 && element.local_name().as_ref() == "Conditions" {
+        let name = element.local_name();
+        if depth == 0 && name.as_ref() != "Assertion" {
+            return Err(unreadable("root element"));
+        }
+        // `Conditions` is a child of the assertion; `SubjectConfirmationData` sits under
+        // `Subject/SubjectConfirmation`.
+        if matches!(
+            (depth, name.as_ref()),
+            (1, "Conditions") | (3, "SubjectConfirmationData")
+        ) {
             for attribute in element.attributes() {
-                let attribute = attribute.map_err(|_| unreadable("Conditions"))?;
+                let attribute = attribute.map_err(|_| unreadable("time bounds"))?;
+                if attribute.key.as_namespace_binding().is_some() {
+                    continue;
+                }
                 let time = |name: &str| {
                     parse_iso_timestamp(&attribute.value).ok_or_else(|| unreadable(name))
                 };
                 // Should there be several, the narrowest window applies.
-                match attribute.key.as_ref() {
+                match attribute.key.local_name().as_ref() {
                     "NotBefore" => not_before = not_before.max(time("NotBefore")?),
                     "NotOnOrAfter" => not_on_or_after = not_on_or_after.min(time("NotOnOrAfter")?),
                     _ => {}
