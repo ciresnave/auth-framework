@@ -1,1 +1,3 @@
 - Health-check timestamps in `api::health` are now produced with `jiff` (RFC 3339, `Z` suffix) instead of `chrono`.
+- **Breaking:** the request and response timestamps in `api::rbac_endpoints` are now `jiff::Timestamp` instead of `chrono::DateTime<Utc>`.
+- Docs: tidied the design-rule section and the CI tool pin.

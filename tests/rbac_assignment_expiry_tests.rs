@@ -39,8 +39,8 @@ async fn roles_of(state: &ApiState, user: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn in_a_day() -> chrono::DateTime<chrono::Utc> {
-    chrono::Utc::now() + chrono::Duration::days(1)
+fn in_a_day() -> jiff::Timestamp {
+    jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24)
 }
 
 #[tokio::test]
