@@ -20,6 +20,8 @@ use tracing::{debug, error, info, warn};
 #[cfg(test)]
 mod extraction_cap_tests;
 #[cfg(test)]
+mod feed_line_tests;
+#[cfg(test)]
 mod schedule_tests;
 #[cfg(test)]
 mod tar_extraction_tests;
@@ -256,6 +258,23 @@ impl Default for ThreatIntelConfig {
             },
         );
 
+        // NetAPI honeypot list: addresses seen attacking in the last 48 hours. Data by NetAPI,
+        // CC BY 4.0 (https://netapi.com/compromised-ips/): credit NetAPI with a link to that page
+        // wherever you show or share the data.
+        feeds.insert(
+            "netapi_attackers".to_string(),
+            FeedConfig {
+                enabled: false, // OFF by default
+                feed_type: FeedType::MaliciousIPs,
+                url: "https://netapi.com/api2/netapi-compromised-ips.txt".to_string(),
+                api_key: None,
+                headers: HashMap::new(),
+                filename: "netapi-attackers.txt".to_string(),
+                format: FeedFormat::PlainText,
+                custom_interval_seconds: Some(3600), // The list is rebuilt hourly
+            },
+        );
+
         // Paid service examples (disabled by default, require API keys)
         feeds.insert(
             "virustotal_malicious".to_string(),
@@ -321,7 +340,7 @@ impl ThreatIntelConfig {
     /// Aggressive update schedule — every 5 minutes, 10-second download timeout.
     ///
     /// Pre-configures popular free feeds (Tor exits, Spamhaus DROP,
-    /// Emerging Threats) all enabled.
+    /// Emerging Threats) all enabled. The opt-in `netapi_attackers` feed stays off.
     ///
     /// # Example
     /// ```rust,ignore
@@ -335,9 +354,9 @@ impl ThreatIntelConfig {
             extraction_limits: ExtractionLimits::default(),
             ..Default::default()
         };
-        // Enable all pre-configured feeds
-        for feed in base.feeds.values_mut() {
-            feed.enabled = true;
+        // Enable every pre-configured feed except the opt-in one.
+        for (name, feed) in base.feeds.iter_mut() {
+            feed.enabled = name != "netapi_attackers";
         }
         base
     }
@@ -561,6 +580,7 @@ impl ThreatFeedManager {
                 "THREAT_INTEL_EMERGING_THREATS",
                 "emergingthreats_compromised",
             ),
+            ("THREAT_INTEL_NETAPI", "netapi_attackers"),
             ("THREAT_INTEL_VIRUSTOTAL", "virustotal_malicious"),
             ("THREAT_INTEL_MAXMIND_PROXY", "maxmind_proxy_detection"),
         ];
@@ -1090,8 +1110,9 @@ impl ThreatFeedManager {
 
         if let Ok(contents) = std::fs::read_to_string(file_path) {
             for line in contents.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
+                // Entries may carry a trailing comment (Spamhaus DROP: "1.10.16.0/20 ; SBL256894").
+                let line = line.split([';', '#']).next().unwrap_or_default().trim();
+                if line.is_empty() {
                     continue;
                 }
 
