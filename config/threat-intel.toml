@@ -31,6 +31,17 @@ filename = "emerging-threats-ips.txt"
 format = "PlainText"
 custom_interval_seconds = 7200                                           # 2 hours
 
+# NetAPI honeypot list: addresses seen attacking in the last 48 hours.
+# Data by NetAPI, CC BY 4.0 (https://netapi.com/compromised-ips/): credit NetAPI with a link
+# to that page wherever you show or share the data.
+[threat_intelligence.feeds.netapi_attackers]
+enabled = false                                                          # Disabled by default
+feed_type = "MaliciousIPs"
+url = "https://netapi.com/api2/netapi-compromised-ips.txt"
+filename = "netapi-attackers.txt"
+format = "PlainText"
+custom_interval_seconds = 3600                                           # Rebuilt hourly
+
 # Paid services (disabled by default, require API keys)
 [threat_intelligence.feeds.virustotal_malicious]
 enabled = false
