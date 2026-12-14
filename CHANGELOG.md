@@ -5,6 +5,13 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc109] - 2026-12-14
+
+### Fixed
+
+- Threat-intelligence plain-text feeds: a trailing `;` or `#` comment after an address or network is now ignored, so lists such as Spamhaus DROP match. Thanks to @slavaolesik for the report and the fix suggestion (#553).
+- The lockfile moves `ecdsa` to 0.17.1 (RUSTSEC-2026-0675).
+
 ## [0.5.0-rc108] - 2026-12-11
 
 ### Fixed
