@@ -18,6 +18,8 @@ use tokio_cron_scheduler::Job;
 use tracing::{debug, error, info, warn};
 
 #[cfg(test)]
+mod feed_line_tests;
+#[cfg(test)]
 mod tar_extraction_tests;
 
 /// Configuration for automated threat intelligence feeds
@@ -992,8 +994,9 @@ impl ThreatFeedManager {
 
         if let Ok(contents) = std::fs::read_to_string(file_path) {
             for line in contents.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
+                // Entries may carry a trailing comment (Spamhaus DROP: "1.10.16.0/20 ; SBL256894").
+                let line = line.split([';', '#']).next().unwrap_or_default().trim();
+                if line.is_empty() {
                     continue;
                 }
 
