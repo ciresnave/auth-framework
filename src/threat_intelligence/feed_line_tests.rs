@@ -53,3 +53,10 @@ fn commented_out_entries_do_not_match() {
     assert!(!m.is_malicious_ip(&ip("192.0.2.7")));
     assert!(!m.is_malicious_ip(&ip("192.0.2.8")));
 }
+
+#[test]
+fn aggressive_leaves_the_opt_in_feed_off() {
+    let config = ThreatIntelConfig::aggressive();
+    assert!(!config.feeds["netapi_attackers"].enabled);
+    assert!(config.feeds.iter().any(|(_, f)| f.enabled));
+}

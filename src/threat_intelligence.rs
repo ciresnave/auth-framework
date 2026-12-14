@@ -340,7 +340,7 @@ impl ThreatIntelConfig {
     /// Aggressive update schedule — every 5 minutes, 10-second download timeout.
     ///
     /// Pre-configures popular free feeds (Tor exits, Spamhaus DROP,
-    /// Emerging Threats) all enabled.
+    /// Emerging Threats) all enabled. The opt-in `netapi_attackers` feed stays off.
     ///
     /// # Example
     /// ```rust,ignore
@@ -354,9 +354,9 @@ impl ThreatIntelConfig {
             extraction_limits: ExtractionLimits::default(),
             ..Default::default()
         };
-        // Enable all pre-configured feeds
-        for feed in base.feeds.values_mut() {
-            feed.enabled = true;
+        // Enable every pre-configured feed except the opt-in one.
+        for (name, feed) in base.feeds.iter_mut() {
+            feed.enabled = name != "netapi_attackers";
         }
         base
     }
