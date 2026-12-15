@@ -1028,7 +1028,7 @@ impl AuthFramework {
                     method = method,
                     client_ip = metadata.client_ip.as_deref().unwrap_or("unknown"),
                     user_agent = metadata.user_agent.as_deref().unwrap_or("unknown"),
-                    timestamp = chrono::Utc::now().to_rfc3339(),
+                    timestamp = jiff::Timestamp::now().to_string(),
                     "Authentication event"
                 );
             }
@@ -1252,7 +1252,7 @@ mod tests {
             "user-123",
             Duration::from_secs(60),
         );
-        challenge.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+        challenge.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(1);
         framework
             .mfa_manager
             .store_challenge(challenge.clone())

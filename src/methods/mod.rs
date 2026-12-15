@@ -57,10 +57,18 @@ pub struct MfaChallenge {
     pub user_id: String,
 
     /// When the challenge was created
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub created_at: jiff::Timestamp,
 
     /// When the challenge expires
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub expires_at: jiff::Timestamp,
 
     /// Number of verification attempts made
     pub attempts: u32,
@@ -457,13 +465,13 @@ impl MfaChallenge {
         user_id: impl Into<String>,
         expires_in: std::time::Duration,
     ) -> Self {
+        let now = jiff::Timestamp::now();
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             mfa_type,
             user_id: user_id.into(),
-            expires_at: chrono::Utc::now()
-                + chrono::Duration::from_std(expires_in).unwrap_or(chrono::Duration::hours(1)),
-            created_at: chrono::Utc::now(),
+            expires_at: crate::utils::time::saturating_after(now, expires_in),
+            created_at: now,
             attempts: 0,
             max_attempts: 3,
             code_hash: None,
@@ -479,11 +487,36 @@ impl MfaChallenge {
 
     /// Check if the challenge has expired.
     pub fn is_expired(&self) -> bool {
-        chrono::Utc::now() > self.expires_at
+        jiff::Timestamp::now() > self.expires_at
     }
 
     pub fn with_message(mut self, message: impl Into<String>) -> Self {
         self.message = Some(message.into());
         self
+    }
+}
+
+#[cfg(test)]
+mod challenge_time_tests {
+    use super::*;
+
+    #[test]
+    fn a_challenge_saved_by_an_earlier_release_keeps_its_times() {
+        let saved = r#"{"id":"c1","mfa_type":"Totp","user_id":"u","created_at":"2026-01-02T03:04:05.123456Z","expires_at":"9999-12-31T23:59:59Z","attempts":0,"max_attempts":3,"code_hash":null,"message":null,"data":{}}"#;
+        let challenge: MfaChallenge = serde_json::from_str(saved).expect("loads");
+        assert_eq!(
+            challenge.created_at.to_string(),
+            "2026-01-02T03:04:05.123456Z"
+        );
+        assert_eq!(challenge.expires_at, jiff::Timestamp::MAX);
+        let again = serde_json::to_value(&challenge).expect("saves");
+        assert_eq!(again["created_at"], "2026-01-02T03:04:05.123456Z");
+    }
+
+    #[test]
+    fn a_new_challenge_expires_after_its_lifetime() {
+        let challenge = MfaChallenge::new(MfaType::Totp, "u", std::time::Duration::from_secs(60));
+        assert!(!challenge.is_expired());
+        assert!(challenge.expires_at > challenge.created_at);
     }
 }

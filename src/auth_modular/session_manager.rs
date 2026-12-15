@@ -22,7 +22,7 @@ pub struct SessionCoordinationStats {
     pub remote_active_sessions: u64,
     pub synchronized_sessions: u64,
     pub coordination_conflicts: u64,
-    pub last_coordination_time: chrono::DateTime<chrono::Utc>,
+    pub last_coordination_time: jiff::Timestamp,
 }
 
 /// Session manager for handling user sessions.
@@ -455,7 +455,7 @@ impl SessionManager {
         );
         metrics.insert(
             "last_check".to_string(),
-            serde_json::Value::String(chrono::Utc::now().to_rfc3339()),
+            serde_json::Value::String(jiff::Timestamp::now().to_string()),
         );
 
         Ok(metrics)
@@ -478,7 +478,7 @@ impl SessionManager {
             remote_active_sessions: self.estimate_remote_sessions().await?,
             synchronized_sessions: self.count_synchronized_sessions().await?,
             coordination_conflicts: 0,
-            last_coordination_time: chrono::Utc::now(),
+            last_coordination_time: jiff::Timestamp::now(),
         };
 
         self.broadcast_session_state().await?;

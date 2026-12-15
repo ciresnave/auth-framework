@@ -667,7 +667,7 @@ pub async fn login(
                     serde_json::json!({
                         "challenge_id": challenge.id,
                         "mfa_type": mfa_type_str,
-                        "expires_at": challenge.expires_at.to_rfc3339(),
+                        "expires_at": challenge.expires_at.to_string(),
                         "message": challenge.message,
                     }),
                 )

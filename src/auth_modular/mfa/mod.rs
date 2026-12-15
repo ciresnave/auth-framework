@@ -186,7 +186,7 @@ impl MfaManager {
                 "Too many pending MFA challenges. Please try again later.",
             ));
         }
-        let mut mine: Vec<(chrono::DateTime<chrono::Utc>, String)> = challenges
+        let mut mine: Vec<(jiff::Timestamp, String)> = challenges
             .values()
             .filter(|c| c.user_id == challenge.user_id)
             .map(|c| (c.created_at, c.id.clone()))
@@ -240,7 +240,7 @@ impl MfaManager {
         debug!("Cleaning up expired MFA challenges");
 
         let mut challenges = self.challenges.write().await;
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         challenges.retain(|_, challenge| challenge.expires_at > now);
 
         Ok(())
@@ -371,6 +371,7 @@ impl MfaManager {
             method_challenges.insert(method.clone(), method_challenge);
         }
 
+        let created_at = jiff::Timestamp::now();
         let cross_method_challenge = CrossMethodChallenge {
             id: challenge_id,
             user_id: user_id.to_string(),
@@ -378,8 +379,11 @@ impl MfaManager {
             method_challenges,
             completion_status,
             risk_level,
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
-            created_at: chrono::Utc::now(),
+            expires_at: crate::utils::time::saturating_after(
+                created_at,
+                std::time::Duration::from_secs(10 * 60),
+            ),
+            created_at,
         };
 
         // Store the cross-method challenge
@@ -392,7 +396,7 @@ impl MfaManager {
                     mfa_type: crate::methods::MfaType::MultiMethod,
                     user_id: user_id.to_string(),
                     expires_at: cross_method_challenge.expires_at,
-                    created_at: chrono::Utc::now(),
+                    created_at,
                     attempts: 0,
                     max_attempts: 3,
                     code_hash: None,
@@ -941,7 +945,7 @@ impl MfaManager {
             "issued_at": claims.iat,
             "expires_at": claims.exp,
             "jti": claims.jti,
-            "bypassed_at": chrono::Utc::now().to_rfc3339(),
+            "bypassed_at": jiff::Timestamp::now().to_string(),
         })
         .to_string();
         self.storage
@@ -983,8 +987,16 @@ pub struct CrossMethodChallenge {
     pub method_challenges: HashMap<MfaMethod, MethodChallenge>,
     pub completion_status: HashMap<MfaMethod, bool>,
     pub risk_level: RiskLevel,
-    pub expires_at: chrono::DateTime<chrono::Utc>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub expires_at: jiff::Timestamp,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub created_at: jiff::Timestamp,
 }
 
 /// Individual method challenge
@@ -1056,8 +1068,8 @@ mod tests {
             id: format!("chal_{}", uuid::Uuid::new_v4()),
             mfa_type: MfaType::Totp,
             user_id: user_id.to_string(),
-            created_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+            created_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_mins(5),
             attempts: 0,
             max_attempts: 3,
             code_hash: None,
@@ -1107,7 +1119,7 @@ mod tests {
     async fn test_cleanup_expired_challenges() {
         let mfa = make_mfa();
         let mut chal = make_challenge("u4");
-        chal.expires_at = chrono::Utc::now() - chrono::Duration::minutes(1);
+        chal.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(1);
         mfa.store_challenge(chal).await.unwrap();
         mfa.cleanup_expired_challenges().await.unwrap();
         assert_eq!(mfa.get_active_challenge_count().await, 0);
@@ -1624,10 +1636,7 @@ mod tests {
             .unwrap();
     }
 
-    fn make_email_challenge(
-        user_id: &str,
-        expires_at: chrono::DateTime<chrono::Utc>,
-    ) -> MfaChallenge {
+    fn make_email_challenge(user_id: &str, expires_at: jiff::Timestamp) -> MfaChallenge {
         use crate::methods::MfaType;
         MfaChallenge {
             id: format!("chal_{}", uuid::Uuid::new_v4()),
@@ -1635,7 +1644,7 @@ mod tests {
                 email_address: format!("{user_id}@example.com"),
             },
             user_id: user_id.to_string(),
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
             expires_at,
             attempts: 0,
             max_attempts: 3,
@@ -1648,8 +1657,10 @@ mod tests {
     #[tokio::test]
     async fn test_verify_challenge_code_accepts_correct_code_before_expiry() {
         let mfa = make_mfa();
-        let challenge =
-            make_email_challenge("expiry1", chrono::Utc::now() + chrono::Duration::minutes(5));
+        let challenge = make_email_challenge(
+            "expiry1",
+            jiff::Timestamp::now() + jiff::SignedDuration::from_mins(5),
+        );
         store_email_code(&mfa, &challenge.id, "123456").await;
         assert!(
             mfa.verify_challenge_code(&challenge, "123456")
@@ -1661,8 +1672,10 @@ mod tests {
     #[tokio::test]
     async fn test_verify_challenge_code_rejects_correct_code_after_expiry() {
         let mfa = make_mfa();
-        let challenge =
-            make_email_challenge("expiry2", chrono::Utc::now() - chrono::Duration::seconds(1));
+        let challenge = make_email_challenge(
+            "expiry2",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_secs(1),
+        );
         store_email_code(&mfa, &challenge.id, "123456").await;
         // The code is objectively correct -- only expiry distinguishes this
         // from the accept case above. If this ever returns `true`, a
@@ -1683,8 +1696,10 @@ mod tests {
         // (so an expired/garbage challenge can't be used to probe storage
         // state via timing or error differences).
         let mfa = make_mfa();
-        let challenge =
-            make_email_challenge("expiry3", chrono::Utc::now() - chrono::Duration::seconds(1));
+        let challenge = make_email_challenge(
+            "expiry3",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_secs(1),
+        );
         assert!(
             !mfa.verify_challenge_code(&challenge, "123456")
                 .await

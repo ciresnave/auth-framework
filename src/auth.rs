@@ -1302,13 +1302,13 @@ impl AuthFramework {
                 ref user_id,
                 mfa_enabled: true,
             }) => {
-                let now = chrono::Utc::now();
+                let now = jiff::Timestamp::now();
                 let challenge = MfaChallenge {
                     id: crate::utils::string::generate_id(Some("mfa")),
                     mfa_type: crate::methods::MfaType::MultiMethod,
                     user_id: user_id.clone(),
                     created_at: now,
-                    expires_at: now + chrono::Duration::minutes(5),
+                    expires_at: now + jiff::SignedDuration::from_mins(5),
                     attempts: 0,
                     max_attempts: 5,
                     code_hash: None,

@@ -187,13 +187,13 @@ mod mfa_attempt_limit_tests {
         let victim = enrolled(&f).await;
         let id = challenge_for(&state, &victim).await.expect("challenge");
         // the caller presents a copy of the challenge that names someone else
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let tampered = MfaChallenge {
             id,
             mfa_type: MfaType::MultiMethod,
             user_id: "user_someone_else".to_string(),
             created_at: now,
-            expires_at: now + chrono::Duration::minutes(5),
+            expires_at: now + jiff::SignedDuration::from_mins(5),
             attempts: 0,
             max_attempts: 5,
             code_hash: None,
