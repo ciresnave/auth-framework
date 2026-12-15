@@ -17,7 +17,10 @@ use auth_framework::observability::ObservabilityManager;
     feature = "performance-optimization",
     feature = "enhanced-observability"
 ))]
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+#[cfg(feature = "enhanced-observability")]
+use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> Result<()> {

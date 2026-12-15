@@ -75,7 +75,7 @@ use crate::errors::{AuthError, Result};
 use crate::server::oidc::oidc_session_management::SessionManager;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -97,7 +97,7 @@ pub struct RarConfig {
     pub max_resource_depth: usize,
 
     /// Default authorization detail lifetime
-    pub default_lifetime: Duration,
+    pub default_lifetime: SignedDuration,
 
     /// Whether to support resource discovery
     pub enable_resource_discovery: bool,
@@ -149,7 +149,7 @@ impl Default for RarConfig {
             ],
             require_explicit_consent: true,
             max_resource_depth: 5,
-            default_lifetime: Duration::try_hours(1).unwrap_or(Duration::zero()),
+            default_lifetime: SignedDuration::from_hours(1),
             enable_resource_discovery: false,
             validation_rules: Vec::new(),
             type_action_mapping,
@@ -332,7 +332,7 @@ pub struct RarAuthorizationDecision {
     pub subject: String,
 
     /// Decision timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Overall decision
     pub decision: RarDecisionType,
@@ -344,7 +344,7 @@ pub struct RarAuthorizationDecision {
     pub granted_permissions: RarPermissionGrant,
 
     /// Expiration time for granted permissions
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 
     /// Any conditions or restrictions
     pub conditions: Vec<RarCondition>,
@@ -442,8 +442,8 @@ pub struct RarResourceAccess {
 pub enum RarCondition {
     /// Time-based restriction
     TimeRestriction {
-        start_time: Option<DateTime<Utc>>,
-        end_time: DateTime<Utc>,
+        start_time: Option<Timestamp>,
+        end_time: Timestamp,
     },
 
     /// Location-based restriction
@@ -456,13 +456,13 @@ pub enum RarCondition {
     UsageLimit {
         max_uses: u32,
         current_uses: u32,
-        reset_period: Option<Duration>,
+        reset_period: Option<SignedDuration>,
     },
 
     /// Approval requirement
     ApprovalRequired {
         approver_roles: Vec<String>,
-        approval_timeout: Duration,
+        approval_timeout: SignedDuration,
     },
 
     /// Custom condition
@@ -483,7 +483,7 @@ pub enum RarRestriction {
     },
 
     /// Data volume limit
-    DataVolumeLimit { max_bytes: u64, period: Duration },
+    DataVolumeLimit { max_bytes: u64, period: SignedDuration },
 
     /// IP address restriction
     IpRestriction {
@@ -631,10 +631,10 @@ pub struct RarSessionAuthorizationContext {
     pub active_authorizations: Vec<String>,
 
     /// Session creation time
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 
     /// Last activity time
-    pub last_activity: DateTime<Utc>,
+    pub last_activity: Timestamp,
 }
 
 impl std::fmt::Debug for RarSessionAuthorizationContext {
@@ -827,7 +827,7 @@ impl RarManager {
             request_id: format!("req_{}", decision_id),
             client_id: request.client_id.clone(),
             subject: subject.to_string(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             decision: overall_decision,
             detail_decisions,
             granted_permissions,
@@ -1092,7 +1092,7 @@ impl RarManager {
     /// Clean up expired decisions
     pub async fn cleanup_expired_decisions(&self) -> usize {
         let mut decisions = self.decisions.write().await;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let original_len = decisions.len();
 
         decisions.retain(|_, decision| decision.expires_at > now);
@@ -1150,9 +1150,11 @@ impl RarManager {
     async fn calculate_authorization_expiration(
         &self,
         session_context: &RarSessionContext,
-    ) -> Result<DateTime<Utc>> {
+    ) -> Result<Timestamp> {
         // Base expiration from config
-        let mut expires_at = Utc::now() + self.config.default_lifetime;
+        let mut expires_at = Timestamp::now()
+            .checked_add(self.config.default_lifetime)
+            .unwrap_or(Timestamp::MAX);
 
         // Align with OIDC session expiration if applicable
         if let Some(oidc_session) = self.get_oidc_session(&session_context.session_id).await? {
@@ -1328,12 +1330,12 @@ impl RarManager {
     async fn calculate_oidc_session_expiration(
         &self,
         session: &crate::server::oidc::oidc_session_management::OidcSession,
-    ) -> Result<DateTime<Utc>> {
+    ) -> Result<Timestamp> {
         // Calculate based on session timeout and last activity
         let timeout_seconds = 3600; // Default 1 hour - would come from session_manager config
         let session_expires_at =
-            DateTime::from_timestamp(session.last_activity as i64 + timeout_seconds, 0)
-                .unwrap_or_else(Utc::now);
+            Timestamp::from_second(session.last_activity as i64 + timeout_seconds)
+                .unwrap_or_else(|_| Timestamp::now());
 
         Ok(session_expires_at)
     }
@@ -1407,7 +1409,7 @@ impl RarManager {
             );
             authorization_metadata.insert(
                 "rar_decision_timestamp".to_string(),
-                decision.timestamp.timestamp().to_string(),
+                decision.timestamp.as_second().to_string(),
             );
             authorization_metadata
                 .insert("rar_decision_id".to_string(), decision.request_id.clone());
@@ -1433,7 +1435,7 @@ impl RarManager {
                 );
                 authorization_metadata.insert(
                     "rar_permission_expires_at".to_string(),
-                    decision.expires_at.timestamp().to_string(),
+                    decision.expires_at.as_second().to_string(),
                 );
             }
 
@@ -1498,10 +1500,10 @@ impl RarManager {
                 client_id: session.client_id,
                 session_state: session.state,
                 active_authorizations: associated_decisions,
-                created_at: DateTime::from_timestamp(session.created_at as i64, 0)
-                    .unwrap_or_else(Utc::now),
-                last_activity: DateTime::from_timestamp(session.last_activity as i64, 0)
-                    .unwrap_or_else(Utc::now),
+                created_at: Timestamp::from_second(session.created_at as i64)
+                    .unwrap_or_else(|_| Timestamp::now()),
+                last_activity: Timestamp::from_second(session.last_activity as i64)
+                    .unwrap_or_else(|_| Timestamp::now()),
             }))
         } else {
             Ok(None)
@@ -1611,7 +1613,7 @@ impl RarManager {
 
         // 4. Timestamp-based proximity validation (same auth flow)
         if let Some(session) = self.session_manager.get_session(session_id) {
-            let decision_timestamp = decision.timestamp.timestamp();
+            let decision_timestamp = decision.timestamp.as_second();
             let session_timestamp = session.created_at;
             let time_diff = (decision_timestamp - session_timestamp as i64).abs();
             if time_diff < 300 {
