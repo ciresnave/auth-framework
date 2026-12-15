@@ -21,27 +21,32 @@ use async_trait::async_trait;
 use dashmap::DashMap;
 use std::time::Duration;
 
+/// `now + ttl`, clamped to the latest representable time.
+fn expiry_after(now: jiff::Timestamp, ttl: Duration) -> jiff::Timestamp {
+    now.checked_add(ttl).unwrap_or(jiff::Timestamp::MAX)
+}
+
 /// Wrapper for tokens with expiration tracking
 #[derive(Debug, Clone)]
 struct TimestampedToken {
     token: AuthToken,
-    created_at: chrono::DateTime<chrono::Utc>,
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    created_at: jiff::Timestamp,
+    expires_at: Option<jiff::Timestamp>,
 }
 
 /// Wrapper for sessions with expiration tracking
 #[derive(Debug, Clone)]
 struct TimestampedSession {
     session: SessionData,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: jiff::Timestamp,
 }
 
 /// Wrapper for KV values with expiration
 #[derive(Clone)]
 struct TimestampedValue {
     data: Vec<u8>,
-    created_at: chrono::DateTime<chrono::Utc>,
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    created_at: jiff::Timestamp,
+    expires_at: Option<jiff::Timestamp>,
 }
 
 impl std::fmt::Debug for TimestampedValue {
@@ -56,9 +61,8 @@ impl std::fmt::Debug for TimestampedValue {
 
 impl TimestampedToken {
     fn new(token: AuthToken, ttl: Option<Duration>) -> Self {
-        let now = chrono::Utc::now();
-        let expires_at =
-            ttl.map(|d| now + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::hours(1)));
+        let now = jiff::Timestamp::now();
+        let expires_at = ttl.map(|d| expiry_after(now, d));
 
         Self {
             token,
@@ -69,7 +73,7 @@ impl TimestampedToken {
 
     fn is_expired(&self) -> bool {
         self.expires_at
-            .map(|exp| chrono::Utc::now() > exp)
+            .map(|exp| jiff::Timestamp::now() > exp)
             .unwrap_or(false)
     }
 }
@@ -78,7 +82,7 @@ impl TimestampedSession {
     fn new(session: SessionData) -> Self {
         Self {
             session,
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
         }
     }
 
@@ -89,9 +93,8 @@ impl TimestampedSession {
 
 impl TimestampedValue {
     fn new(data: Vec<u8>, ttl: Option<Duration>) -> Self {
-        let now = chrono::Utc::now();
-        let expires_at =
-            ttl.map(|d| now + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::hours(1)));
+        let now = jiff::Timestamp::now();
+        let expires_at = ttl.map(|d| expiry_after(now, d));
 
         Self {
             data,
@@ -102,7 +105,7 @@ impl TimestampedValue {
 
     fn is_expired(&self) -> bool {
         self.expires_at
-            .map(|exp| chrono::Utc::now() > exp)
+            .map(|exp| jiff::Timestamp::now() > exp)
             .unwrap_or(false)
     }
 }
@@ -237,18 +240,18 @@ impl DashMapMemoryStorage {
         user_id: &str,
         resource_id: &str,
         resource_type: &str,
-        created_at: Option<chrono::DateTime<chrono::Utc>>,
+        created_at: Option<jiff::Timestamp>,
         outcome: EventOutcome,
     ) {
         let resource_ref = crate::utils::redact::fingerprint(resource_id).to_string();
         let details = if let Some(created) = created_at {
-            let age = chrono::Utc::now().signed_duration_since(created);
+            let age = jiff::Timestamp::now().duration_since(created);
             format!(
                 "{:?} operation on {} {} (age: {} seconds)",
                 event_type,
                 resource_type,
                 resource_ref,
-                age.num_seconds()
+                age.as_secs()
             )
         } else {
             format!(
@@ -298,7 +301,7 @@ impl DashMapMemoryStorage {
         );
         stats.insert(
             "timestamp".to_string(),
-            serde_json::Value::from(chrono::Utc::now().to_rfc3339()),
+            serde_json::Value::from(jiff::Timestamp::now().to_string()),
         );
         stats
     }
@@ -306,10 +309,10 @@ impl DashMapMemoryStorage {
     /// Audit tokens by age - find old tokens for security review
     pub fn audit_token_ages(&self) -> Vec<(String, String, i64)> {
         let mut aged_tokens = Vec::new();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         for entry in self.tokens.iter() {
-            let age_seconds = now.signed_duration_since(entry.created_at).num_seconds();
+            let age_seconds = now.duration_since(entry.created_at).as_secs();
             aged_tokens.push((
                 entry.key().clone(),
                 entry.token.user_id.clone(),
@@ -324,10 +327,10 @@ impl DashMapMemoryStorage {
     /// Audit sessions by age - find old sessions for security review
     pub fn audit_session_ages(&self) -> Vec<(String, String, i64)> {
         let mut aged_sessions = Vec::new();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         for entry in self.sessions.iter() {
-            let age_seconds = now.signed_duration_since(entry.created_at).num_seconds();
+            let age_seconds = now.duration_since(entry.created_at).as_secs();
             aged_sessions.push((
                 entry.key().clone(),
                 entry.session.user_id.clone(),
@@ -825,7 +828,9 @@ impl AuthStorage for DashMapMemoryStorage {
         Ok(self.kv_store.get(key).and_then(|entry| {
             entry
                 .expires_at
-                .and_then(|expires_at| (expires_at - chrono::Utc::now()).to_std().ok())
+                .and_then(|expires_at| {
+                    Duration::try_from(expires_at.duration_since(jiff::Timestamp::now())).ok()
+                })
                 .filter(|remaining| !remaining.is_zero())
         }))
     }
@@ -931,6 +936,13 @@ impl AuthStorage for DashMapMemoryStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_ttl_is_clamped_not_shortened() {
+        let value = TimestampedValue::new(Vec::new(), Some(Duration::from_secs(u64::MAX)));
+        assert_eq!(value.expires_at, Some(jiff::Timestamp::MAX));
+        assert!(!value.is_expired());
+    }
     use crate::{
         testing::test_infrastructure::TestEnvironmentGuard,
         tokens::TokenMetadata,
