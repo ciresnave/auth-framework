@@ -237,7 +237,7 @@ impl SessionManager {
     /// ```
     pub async fn update_session_activity(&self, session_id: &str) -> Result<()> {
         if let Some(mut session) = self.storage.get_session(session_id).await? {
-            session.last_activity = chrono::Utc::now();
+            session.last_activity = jiff::Timestamp::now();
             self.storage.store_session(session_id, &session).await?;
         }
         Ok(())
@@ -317,7 +317,7 @@ impl SessionManager {
             && crate::auth::ensure_issued_after_revocation(
                 &*self.storage,
                 &session.user_id,
-                session.created_at.timestamp_millis(),
+                session.created_at.as_millisecond(),
             )
             .await
             .is_ok()
@@ -343,8 +343,8 @@ impl SessionManager {
         );
 
         if let Some(mut session) = self.storage.get_session(session_id).await? {
-            session.expires_at += chrono::Duration::from_std(additional_time)
-                .map_err(|e| AuthError::internal(format!("Failed to convert duration: {}", e)))?;
+            session.expires_at =
+                crate::utils::time::saturating_after(session.expires_at, additional_time);
             self.storage.store_session(session_id, &session).await?;
             info!(
                 "Session '{}' extended",
@@ -588,9 +588,9 @@ mod tests {
                 &crate::storage::SessionData {
                     session_id: "x".into(),
                     user_id: "u".into(),
-                    created_at: chrono::Utc::now(),
-                    expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
-                    last_activity: chrono::Utc::now(),
+                    created_at: jiff::Timestamp::now(),
+                    expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(3600),
+                    last_activity: jiff::Timestamp::now(),
                     ip_address: None,
                     user_agent: None,
                     data: Default::default(),

@@ -82,6 +82,12 @@ fn ttl_until(expires_at: chrono::DateTime<chrono::Utc>) -> Duration {
         .max(MIN_TTL)
 }
 
+fn session_ttl_until(expires_at: jiff::Timestamp) -> Duration {
+    Duration::try_from(expires_at.duration_since(jiff::Timestamp::now()))
+        .unwrap_or(MIN_TTL)
+        .max(MIN_TTL)
+}
+
 fn token_key(token_id: &str) -> String {
     format!("tok:{token_id}")
 }
@@ -318,7 +324,7 @@ impl<K: KvBackend + 'static> AuthStorage for PersistantStorage<K> {
             encode(data)?,
             &session_indexes(&data.user_id, session_id),
             |old| Ok(session_indexes(&decode::<SessionData>(old)?.user_id, session_id).to_vec()),
-            Some(ttl_until(data.expires_at)),
+            Some(session_ttl_until(data.expires_at)),
         )
         .await
     }
@@ -331,7 +337,7 @@ impl<K: KvBackend + 'static> AuthStorage for PersistantStorage<K> {
             .map_err(storage_err)?
             .map(|bytes| decode(&bytes))
             .transpose()?;
-        Ok(session.filter(|s| s.expires_at > chrono::Utc::now()))
+        Ok(session.filter(|s| s.expires_at > jiff::Timestamp::now()))
     }
 
     async fn delete_session(&self, session_id: &str) -> Result<()> {

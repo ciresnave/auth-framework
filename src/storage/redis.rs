@@ -264,8 +264,9 @@ impl AuthStorage for RedisStorage {
         let session_key = self.session_key(session_id);
         let session_data = serde_json::to_string(data)
             .map_err(|e| AuthError::Storage(StorageError::serialization(e.to_string())))?;
-        let ttl = if data.expires_at > chrono::Utc::now() {
-            (data.expires_at - chrono::Utc::now()).num_seconds() as u64
+        let now = jiff::Timestamp::now();
+        let ttl = if data.expires_at > now {
+            data.expires_at.duration_since(now).as_secs() as u64
         } else {
             self.default_ttl.as_secs()
         };

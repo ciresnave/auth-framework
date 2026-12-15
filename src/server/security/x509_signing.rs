@@ -352,11 +352,11 @@ pub struct StoredCertificate {
     pub serial_number: String,
 
     /// Not before date
-    #[serde(deserialize_with = "saved_certificate_time")]
+    #[serde(deserialize_with = "crate::utils::time::saved_timestamp")]
     pub not_before: Timestamp,
 
     /// Not after date
-    #[serde(deserialize_with = "saved_certificate_time")]
+    #[serde(deserialize_with = "crate::utils::time::saved_timestamp")]
     pub not_after: Timestamp,
 
     /// Certificate profile used
@@ -373,26 +373,6 @@ pub struct StoredCertificate {
 
     /// Metadata
     pub metadata: HashMap<String, Value>,
-}
-
-/// Reads a saved certificate time. Earlier releases could save times up to
-/// 9999-12-31, past jiff's maximum; those become [`Timestamp::MAX`].
-fn saved_certificate_time<'de, D>(deserializer: D) -> std::result::Result<Timestamp, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let text = String::deserialize(deserializer)?;
-    text.parse().or_else(|error| {
-        let past_the_maximum = text.starts_with("9999-12-3")
-            && text
-                .get(..19)
-                .is_some_and(|t| t.parse::<jiff::civil::DateTime>().is_ok());
-        if past_the_maximum {
-            Ok(Timestamp::MAX)
-        } else {
-            Err(serde::de::Error::custom(error))
-        }
-    })
 }
 
 impl std::fmt::Debug for StoredCertificate {

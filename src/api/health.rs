@@ -144,7 +144,7 @@ pub async fn health_check(State(state): State<ApiState>) -> ApiResponse<HealthRe
         } else {
             "degraded".to_string()
         },
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: jiff::Timestamp::now().to_string(),
         services,
         version: env!("CARGO_PKG_VERSION").to_string(),
         uptime: get_uptime().await,
@@ -167,7 +167,7 @@ pub async fn detailed_health_check(
         ServiceHealth {
             status: auth_health.status.clone(),
             response_time_ms: auth_health.response_time_ms,
-            last_check: chrono::Utc::now().to_rfc3339(),
+            last_check: jiff::Timestamp::now().to_string(),
             error: auth_health.error,
             details: {
                 let mut details = HashMap::new();
@@ -200,7 +200,7 @@ pub async fn detailed_health_check(
         ServiceHealth {
             status: storage_health.status.clone(),
             response_time_ms: storage_health.response_time_ms,
-            last_check: chrono::Utc::now().to_rfc3339(),
+            last_check: jiff::Timestamp::now().to_string(),
             error: storage_health.error,
             details: HashMap::new(),
         },
@@ -216,7 +216,7 @@ pub async fn detailed_health_check(
         ServiceHealth {
             status: token_health.status.clone(),
             response_time_ms: token_health.response_time_ms,
-            last_check: chrono::Utc::now().to_rfc3339(),
+            last_check: jiff::Timestamp::now().to_string(),
             error: token_health.error,
             details: HashMap::new(),
         },
@@ -238,7 +238,7 @@ pub async fn detailed_health_check(
         } else {
             "degraded".to_string()
         },
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: jiff::Timestamp::now().to_string(),
         services,
         system,
         version: env!("CARGO_PKG_VERSION").to_string(),

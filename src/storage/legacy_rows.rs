@@ -105,7 +105,7 @@ where
     S: LegacyRows + ?Sized,
 {
     let mut report = EncryptTokensReport::default();
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
 
     for token in source.legacy_tokens().await? {
         report.tokens_found += 1;
@@ -169,8 +169,8 @@ mod tests {
         }
     }
 
-    fn session(id: &str, expires_in: chrono::Duration) -> SessionData {
-        let now = chrono::Utc::now();
+    fn session(id: &str, expires_in: jiff::SignedDuration) -> SessionData {
+        let now = jiff::Timestamp::now();
         SessionData {
             session_id: id.into(),
             user_id: "u".into(),
@@ -195,12 +195,15 @@ mod tests {
         raw.store_token(&AuthToken::builder("t1", "u", "access-1").build())
             .await
             .unwrap();
-        raw.store_session("s1", &session("s1", chrono::Duration::hours(1)))
+        raw.store_session("s1", &session("s1", jiff::SignedDuration::from_hours(1)))
             .await
             .unwrap();
-        raw.store_session("s-old", &session("s-old", -chrono::Duration::hours(1)))
-            .await
-            .unwrap();
+        raw.store_session(
+            "s-old",
+            &session("s-old", jiff::SignedDuration::from_hours(-1)),
+        )
+        .await
+        .unwrap();
         let as_dyn: Arc<dyn AuthStorage> = raw.clone();
         let sealed =
             EncryptedStorage::try_new(as_dyn, StorageEncryption::new(&P).unwrap(), false, false)
@@ -296,12 +299,12 @@ async fn sweep_round_trip(raw: std::sync::Arc<dyn LegacyRows>) {
             })
         }
     }
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let session = |id: &str, hours: i64| SessionData {
         session_id: id.into(),
         user_id: "u".into(),
         created_at: now,
-        expires_at: now + chrono::Duration::hours(hours),
+        expires_at: now + jiff::SignedDuration::from_hours(hours),
         last_activity: now,
         ip_address: None,
         user_agent: None,

@@ -38,7 +38,7 @@ row says what blocks it. Version numbers are the PM's, so none appear here.
 | CH3b | public types `DateTime<Utc>` to `jiff::Timestamp` (BREAKING; 157 files, 729 refs at 4d5a2b61) | due 2026-12-27; first slice c0ca306a (epoch-integer `now()` calls, `jiff` 1.1.0 added); 141 files, 641 lines still name `chrono` |
 | CH3c | `auth-storage-sqlite` off `chrono`; drop `deny.toml:50` ignore only when CH3d/E and persistant row 54 are also done (`cargo tree -i chrono` empty) | due 2027-01-08 |
 | CH3d | `expect-json` 1.11.0 (dev, requires chrono, no relief): replace in tests or drop | due 2027-01-08 |
-| CH3e | `bergshamra` 0.11.0 to 0.12.x: pulls `tsp-ltv` 0.7 (jiff, no chrono; 0.6.0 holds chrono). Also a dependency-currency gap | due 2026-12-13 |
+| CH3e | `bergshamra` 0.11.0 to 0.12.x: pulls `tsp-ltv` 0.7 (jiff, no chrono; 0.6.0 holds chrono). Also a dependency-currency gap | **done** (#530): `bergshamra` 0.12.2 and `tsp-ltv` 0.7.0 in `Cargo.lock` at 6932479e, neither depends on `chrono` |
 | CH3f | other holders (checked at 4d5a2b61): `persistant-sqlx` 0.18.40 (persistant lane, row 54), `sqlx-*` 0.9.1 (chrono is an optional feature; off once CH3a and row 54 land). Escalate by 2026-12-18 if any cannot land; ignore expires 2027-01-16, no second renewal | dated 12-18 |
 | RUSTSEC-2026-0459 | **done on the day branch**: `sqlx` 0.9.1 (crates.io 2026-11-18) allows `libsqlite3-sys <0.41`; `Cargo.lock` now has sqlx 0.9.1 and libsqlite3-sys 0.40.0 (fixed in >=0.39.0), and the ignores are removed from `deny.toml` and `.cargo/audit.toml`. Still open for the 0.5.x line: `wt-sqlite5` (`fix/libsqlite3-sys-0.5`) | the 11-20 PR merging |
 | SPDX headers | `chore/spdx-headers` WIP (script and `tests/spdx_headers.rs`), no PR | decision to finish or hand to the PM |

@@ -7,6 +7,7 @@ pub mod password;
 pub mod rate_limit;
 pub(crate) mod redact;
 pub mod string;
+pub(crate) mod time;
 pub mod validation;
 
 pub use crypto::*;

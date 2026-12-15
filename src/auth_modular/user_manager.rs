@@ -269,10 +269,10 @@ impl UserManager {
         let row_expiry = serde_json::from_slice::<serde_json::Value>(&row)
             .ok()
             .and_then(|v| v["expires_at"].as_str().map(str::to_owned))
-            .and_then(|at| at.parse::<chrono::DateTime<chrono::Utc>>().ok());
+            .and_then(|at| crate::utils::time::parse_saved(&at));
         let mut remaining = self.storage.get_kv_ttl(&legacy_key).await?;
         if let Some(at) = row_expiry {
-            match (at - chrono::Utc::now()).to_std() {
+            match std::time::Duration::try_from(at.duration_since(jiff::Timestamp::now())) {
                 Err(_) => return Ok(Some(row)),
                 Ok(left) if remaining.is_none() => remaining = Some(left),
                 Ok(_) => {}
@@ -356,8 +356,9 @@ impl UserManager {
         let key_data = serde_json::json!({
             "user_id": user_id,
             "role": role,
-            "created_at": chrono::Utc::now(),
-            "expires_at": expires_in.map(|d| chrono::Utc::now() + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::days(365 * 10)))
+            "created_at": jiff::Timestamp::now(),
+            "expires_at": expires_in
+                .map(|d| crate::utils::time::saturating_after(jiff::Timestamp::now(), d))
         });
 
         // The raw key is a bearer credential: the row is named by a one-way
@@ -396,8 +397,8 @@ impl UserManager {
                 crate::auth::ensure_account_active(&*self.storage, user_id, true).await?;
                 let created_ms = key_info["created_at"]
                     .as_str()
-                    .and_then(|s| s.parse::<chrono::DateTime<chrono::Utc>>().ok())
-                    .map(|t| t.timestamp_millis());
+                    .and_then(crate::utils::time::parse_saved)
+                    .map(|t| t.as_millisecond());
                 // A row with no readable creation time predates the check: treat it as made
                 // at the epoch, so any reset of the account ends it.
                 crate::auth::ensure_issued_after_revocation(
@@ -408,11 +409,10 @@ impl UserManager {
                 .await?;
                 // Check expiration
                 if let Some(expires_at_str) = key_info["expires_at"].as_str() {
-                    let expires_at: chrono::DateTime<chrono::Utc> = expires_at_str
-                        .parse()
-                        .map_err(|_| AuthError::token("Invalid API key expiration"))?;
+                    let expires_at = crate::utils::time::parse_saved(expires_at_str)
+                        .ok_or_else(|| AuthError::token("Invalid API key expiration"))?;
 
-                    if chrono::Utc::now() > expires_at {
+                    if jiff::Timestamp::now() > expires_at {
                         return Err(AuthError::token("API key expired"));
                     }
                 }
@@ -596,16 +596,14 @@ impl UserManager {
             Some(chosen) => chosen,
             None => Self::original_lifetime(row),
         };
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let new_key = format!("ak_{}", crate::utils::crypto::generate_token(32));
         let new_storage_key = Self::api_key_storage_key(&new_key);
         let new_row = serde_json::json!({
             "user_id": user_id,
             "role": role,
             "created_at": now,
-            "expires_at": lifetime.map(|d| {
-                now + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::days(365 * 10))
-            }),
+            "expires_at": lifetime.map(|d| crate::utils::time::saturating_after(now, d)),
         });
         let remove = [
             Self::legacy_api_key_storage_key(old_key),
@@ -645,10 +643,9 @@ impl UserManager {
             return Ok(None);
         }
         if let Some(expires_at) = row["expires_at"].as_str() {
-            let expires_at: chrono::DateTime<chrono::Utc> = expires_at
-                .parse()
-                .map_err(|_| AuthError::token("Invalid API key expiration"))?;
-            if chrono::Utc::now() > expires_at {
+            let expires_at = crate::utils::time::parse_saved(expires_at)
+                .ok_or_else(|| AuthError::token("Invalid API key expiration"))?;
+            if jiff::Timestamp::now() > expires_at {
                 return Err(AuthError::token("API key expired"));
             }
         }
@@ -680,16 +677,14 @@ impl UserManager {
             None => Self::original_lifetime(&row),
         };
 
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let new_key = format!("ak_{}", crate::utils::crypto::generate_token(32));
         let new_storage_key = Self::api_key_storage_key(&new_key);
         let mut new_row = serde_json::json!({
             "user_id": user_id,
             "role": role,
             "created_at": now,
-            "expires_at": lifetime.map(|d| {
-                now + chrono::Duration::from_std(d).unwrap_or(chrono::Duration::days(365 * 10))
-            }),
+            "expires_at": lifetime.map(|d| crate::utils::time::saturating_after(now, d)),
             "pending": true,
         });
         // The new key is stored inert first and made live only after the old key is gone, so a
@@ -737,9 +732,11 @@ impl UserManager {
     /// The lifetime a key was created with, from its row: `expires_at - created_at`, or `None` for
     /// a key that never expires (or whose row does not say).
     fn original_lifetime(row: &serde_json::Value) -> Option<std::time::Duration> {
-        let created: chrono::DateTime<chrono::Utc> = row["created_at"].as_str()?.parse().ok()?;
-        let expires: chrono::DateTime<chrono::Utc> = row["expires_at"].as_str()?.parse().ok()?;
-        (expires - created).to_std().ok().filter(|d| !d.is_zero())
+        let created = crate::utils::time::parse_saved(row["created_at"].as_str()?)?;
+        let expires = crate::utils::time::parse_saved(row["expires_at"].as_str()?)?;
+        std::time::Duration::try_from(expires.duration_since(created))
+            .ok()
+            .filter(|d| !d.is_zero())
     }
 
     /// Validate username format.
@@ -997,7 +994,7 @@ impl UserManager {
             "roles": ["user"],
             "active": true,
             "email_verified": false,
-            "created_at": chrono::Utc::now().to_rfc3339(),
+            "created_at": jiff::Timestamp::now().to_string(),
         });
 
         // Claim the username and the email atomically. The existence checks above are only a
@@ -1051,7 +1048,7 @@ impl UserManager {
             "username": username,
             "email": email,
             "password_hash": creds_hash,
-            "created_at": chrono::Utc::now().to_rfc3339(),
+            "created_at": jiff::Timestamp::now().to_string(),
         });
         if let Err(e) = self
             .storage
@@ -1208,7 +1205,7 @@ impl UserManager {
         let mut user_data: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|e| AuthError::crypto(format!("{e}")))?;
         user_data["roles"] = serde_json::json!(roles);
-        user_data["updated_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+        user_data["updated_at"] = serde_json::json!(jiff::Timestamp::now().to_string());
         self.storage
             .store_kv(&user_key, user_data.to_string().as_bytes(), None)
             .await?;
@@ -1232,7 +1229,7 @@ impl UserManager {
         let mut user_data: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|e| AuthError::crypto(format!("{e}")))?;
         user_data["active"] = serde_json::json!(active);
-        user_data["updated_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+        user_data["updated_at"] = serde_json::json!(jiff::Timestamp::now().to_string());
         self.storage
             .store_kv(&user_key, user_data.to_string().as_bytes(), None)
             .await?;
@@ -1277,7 +1274,7 @@ impl UserManager {
         }
 
         user_data["email"] = serde_json::json!(email);
-        user_data["updated_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+        user_data["updated_at"] = serde_json::json!(jiff::Timestamp::now().to_string());
 
         self.storage
             .store_kv(&user_key, user_data.to_string().as_bytes(), None)
@@ -1615,7 +1612,7 @@ impl UserManager {
 
         let password_hash = self.hash_password(new_password)?;
         user_data["password_hash"] = serde_json::json!(password_hash);
-        user_data["updated_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+        user_data["updated_at"] = serde_json::json!(jiff::Timestamp::now().to_string());
         self.storage
             .store_kv(&user_key, user_data.to_string().as_bytes(), None)
             .await?;
@@ -1631,7 +1628,7 @@ impl UserManager {
         let mut creds: serde_json::Value = serde_json::from_slice(&creds_bytes)
             .map_err(|e| AuthError::internal(format!("Failed to parse credentials record: {e}")))?;
         creds["password_hash"] = serde_json::json!(creds_hash);
-        creds["updated_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+        creds["updated_at"] = serde_json::json!(jiff::Timestamp::now().to_string());
         self.storage
             .store_kv(&creds_key, creds.to_string().as_bytes(), None)
             .await?;

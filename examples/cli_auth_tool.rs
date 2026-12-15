@@ -324,9 +324,9 @@ impl AuthCli {
                 let session = SessionData {
                     session_id: Uuid::new_v4().to_string(),
                     user_id: token.user_id.clone(),
-                    created_at: Utc::now(),
-                    expires_at: Utc::now() + chrono::Duration::hours(2),
-                    last_activity: Utc::now(),
+                    created_at: jiff::Timestamp::now(),
+                    expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(7200),
+                    last_activity: jiff::Timestamp::now(),
                     ip_address: Some("127.0.0.1".to_string()),
                     user_agent: Some("AuthCLI/1.0".to_string()),
                     data: {
@@ -357,7 +357,7 @@ impl AuthCli {
 
                 println!("\n📱 Your Active Sessions:");
                 for (i, session) in sessions.iter().enumerate() {
-                    let status = if session.expires_at < Utc::now() {
+                    let status = if session.expires_at < jiff::Timestamp::now() {
                         "EXPIRED"
                     } else {
                         "ACTIVE"
@@ -479,7 +479,7 @@ impl AuthCli {
             let sessions = self.storage.list_user_sessions(user_id).await?;
             for session in sessions {
                 total_sessions += 1;
-                let status = if session.expires_at < Utc::now() {
+                let status = if session.expires_at < jiff::Timestamp::now() {
                     "EXPIRED"
                 } else {
                     "ACTIVE"

@@ -47,7 +47,7 @@ pub struct CreatePermissionRequest {
 #[derive(Debug, Deserialize)]
 pub struct AssignRoleRequest {
     pub role_id: String,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<jiff::Timestamp>,
     pub reason: Option<String>,
 }
 
@@ -61,7 +61,7 @@ pub struct BulkAssignRequest {
 pub struct BulkAssignment {
     pub user_id: String,
     pub role_id: String,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 /// Request for role elevation
@@ -80,8 +80,8 @@ pub struct RoleResponse {
     pub description: Option<String>,
     pub parent_id: Option<String>,
     pub permissions: Vec<String>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// Response with permission information
@@ -91,7 +91,7 @@ pub struct PermissionResponse {
     pub action: String,
     pub resource: String,
     pub conditions: Option<HashMap<String, String>>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
 }
 
 /// Response for user role assignments
@@ -106,9 +106,9 @@ pub struct UserRolesResponse {
 pub struct UserRole {
     pub role_id: String,
     pub role_name: String,
-    pub assigned_at: chrono::DateTime<chrono::Utc>,
+    pub assigned_at: jiff::Timestamp,
     pub assigned_by: Option<String>,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 /// Audit log entry response
@@ -128,7 +128,7 @@ pub struct AuditEntryResponse {
     pub resource: Option<String>,
     pub result: String,
     pub context: HashMap<String, String>,
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
     pub description: String,
 }
 
@@ -147,8 +147,8 @@ pub struct AuditQuery {
     pub user_id: Option<String>,
     pub action: Option<String>,
     pub resource: Option<String>,
-    pub start_time: Option<chrono::DateTime<chrono::Utc>>,
-    pub end_time: Option<chrono::DateTime<chrono::Utc>>,
+    pub start_time: Option<jiff::Timestamp>,
+    pub end_time: Option<jiff::Timestamp>,
     pub page: Option<u32>,
     pub per_page: Option<u32>,
 }
@@ -190,7 +190,7 @@ pub async fn create_role(
         ));
     }
 
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
 
     // Convert string permissions to Permission objects
     let permissions: Vec<Permission> = request
@@ -306,8 +306,8 @@ pub async fn get_role(
                 description: role.description().map(|s| s.to_string()),
                 parent_id: role.parent_role_id().map(|s| s.to_string()), // Now available in role-system v1.1.1!
                 permissions: permissions_strings,
-                created_at: chrono::Utc::now(), // Would come from storage in real implementation
-                updated_at: chrono::Utc::now(),
+                created_at: jiff::Timestamp::now(), // Would come from storage in real implementation
+                updated_at: jiff::Timestamp::now(),
             };
 
             Ok(Json(ApiResponse::success(response)))
@@ -343,7 +343,7 @@ pub async fn list_roles(
 
     match state.authorization_service.list_roles().await {
         Ok(roles) => {
-            let now = chrono::Utc::now();
+            let now = jiff::Timestamp::now();
             let response: Vec<RoleResponse> = roles
                 .into_iter()
                 .map(|role| {
@@ -412,7 +412,7 @@ pub async fn update_role(
             // Return the updated role details
             match state.authorization_service.get_role(&role_id).await {
                 Ok(Some(role)) => {
-                    let now = chrono::Utc::now();
+                    let now = jiff::Timestamp::now();
                     let permissions_strings: Vec<String> = role
                         .permissions()
                         .permissions()
@@ -583,8 +583,7 @@ pub async fn get_user_roles(
                     role_name: name,
                     // The in-memory role store does not persist assignment timestamps.
                     // Use Unix epoch (zero) as a sentinel value meaning "unknown".
-                    assigned_at: chrono::DateTime::from_timestamp(0, 0)
-                        .unwrap_or_else(chrono::Utc::now),
+                    assigned_at: jiff::Timestamp::UNIX_EPOCH,
                     assigned_by: None,
                     expires_at: None,
                 })
@@ -857,7 +856,7 @@ pub async fn get_audit_logs(
                 resource: query.resource.clone(),
                 result,
                 context: HashMap::new(),
-                timestamp: chrono::Utc::now(), // Exact timestamp not preserved in string form
+                timestamp: jiff::Timestamp::now(), // Exact timestamp not preserved in string form
                 description,
             }
         })

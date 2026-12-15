@@ -92,13 +92,13 @@ mod test_helpers {
     }
 
     pub fn create_test_session(user_id: &str) -> SessionData {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
 
         SessionData {
             session_id: Uuid::new_v4().to_string(),
             user_id: user_id.to_string(),
             created_at: now,
-            expires_at: now + chrono::Duration::hours(2),
+            expires_at: now + std::time::Duration::from_secs(7200),
             last_activity: now,
             ip_address: Some("192.168.1.100".to_string()),
             user_agent: Some("Mozilla/5.0 Test Browser".to_string()),
@@ -332,8 +332,8 @@ mod session_tests {
         assert_eq!(session.user_id, "user123");
         assert!(session.ip_address.is_some());
         assert!(session.user_agent.is_some());
-        assert!(session.created_at <= Utc::now());
-        assert!(session.expires_at > Utc::now());
+        assert!(session.created_at <= jiff::Timestamp::now());
+        assert!(session.expires_at > jiff::Timestamp::now());
     }
 
     #[test]

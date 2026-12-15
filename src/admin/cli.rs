@@ -953,12 +953,12 @@ async fn handle_security_action(state: AppState, action: SecurityAction) -> Resu
                             session.session_id.cyan(),
                             session
                                 .expires_at
-                                .format("%Y-%m-%d %H:%M:%S UTC")
+                                .strftime("%Y-%m-%d %H:%M:%S UTC")
                                 .to_string()
                                 .green(),
                             session
                                 .last_activity
-                                .format("%Y-%m-%d %H:%M:%S UTC")
+                                .strftime("%Y-%m-%d %H:%M:%S UTC")
                                 .to_string()
                                 .dimmed(),
                             session

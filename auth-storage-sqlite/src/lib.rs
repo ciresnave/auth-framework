@@ -174,7 +174,7 @@ impl AuthStorage for SqliteStorage {
 
     async fn store_session(&self, session_id: &str, data: &SessionData) -> Result<()> {
         let json = serde_json::to_string(data).map_err(|e| AuthError::internal(e.to_string()))?;
-        let expires_at = data.expires_at.timestamp();
+        let expires_at = data.expires_at.as_second();
         sqlx::query(
             "INSERT INTO sessions (session_id, user_id, data, expires_at) \
              VALUES (?, ?, ?, ?) \
@@ -417,9 +417,9 @@ mod tests {
         SessionData {
             session_id: session_id.to_string(),
             user_id: user_id.to_string(),
-            created_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
-            last_activity: Utc::now(),
+            created_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(3600),
+            last_activity: jiff::Timestamp::now(),
             ip_address: Some("127.0.0.1".to_string()),
             user_agent: Some("test-agent".to_string()),
             data: HashMap::new(),

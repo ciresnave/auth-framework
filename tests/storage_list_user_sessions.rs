@@ -7,18 +7,19 @@ use auth_framework::storage::dashmap_memory::DashMapMemoryStorage;
 use auth_framework::storage::{AuthStorage, MemoryStorage, SessionData};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 fn session(id: &str, user: &str, ip: &str) -> SessionData {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let mut data = HashMap::new();
     data.insert("theme".to_string(), serde_json::json!("dark"));
     data.insert("visits".to_string(), serde_json::json!(3));
     SessionData {
         session_id: id.to_string(),
         user_id: user.to_string(),
-        created_at: now - chrono::Duration::minutes(10),
-        expires_at: now + chrono::Duration::hours(1),
-        last_activity: now - chrono::Duration::minutes(1),
+        created_at: now - Duration::from_secs(600),
+        expires_at: now + Duration::from_secs(3600),
+        last_activity: now - Duration::from_secs(60),
         ip_address: Some(ip.to_string()),
         user_agent: Some("contract-test/1.0".to_string()),
         data,
