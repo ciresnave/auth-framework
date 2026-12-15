@@ -1,1 +1,0 @@
-- Docs: tidied the design-rule section, older changelog entries and the CI tool pins.
