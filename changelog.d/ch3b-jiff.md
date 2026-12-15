@@ -1,6 +1,0 @@
-- Health-check timestamps in `api::health` are now produced with `jiff` (RFC 3339, `Z` suffix) instead of `chrono`.
-- **Breaking:** the request and response timestamps in `api::rbac_endpoints` are now `jiff::Timestamp` instead of `chrono::DateTime<Utc>`.
-- The in-memory store keeps its expiry times with `jiff`; the `timestamp` in its storage statistics ends in `Z`, and an oversized TTL is clamped to the latest representable time.
-- **Breaking:** `SessionData::created_at`, `expires_at` and `last_activity` are now `jiff::Timestamp`. Stored sessions keep the same JSON form, so existing records load unchanged.
-- A session or API key lifetime too large to add to the current time now ends at the latest representable time, and `extend_session` no longer fails on one.
-- The session list in the users API writes its times with `Z` instead of `+00:00`; API key records and user `updated_at` fields do too.
