@@ -68,7 +68,6 @@ async fn main() -> Result<()> {
 #[cfg(feature = "performance-optimization")]
 async fn demo_unified_storage() -> Result<()> {
     use auth_framework::tokens::AuthToken;
-    use chrono::Utc;
 
     println!("  • Creating high-performance unified storage...");
 
@@ -92,8 +91,8 @@ async fn demo_unified_storage() -> Result<()> {
             subject: Some(format!("user-{}", i % 100)),
             issuer: Some("authframework".to_string()),
             refresh_token: None,
-            issued_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            issued_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
             auth_method: "jwt".to_string(),
             client_id: Some("demo-client".to_string()),

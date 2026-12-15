@@ -340,13 +340,10 @@ async fn collect_snapshot(framework: &AuthFramework) -> Result<MaintenanceSnapsh
         // The TTL is read BEFORE the value: an entry that expires in
         // between then yields a TTL and no value (skipped), never a value
         // whose expiry was lost and which restore would make permanent.
-        let expires_at = match storage.get_kv_ttl(&key).await? {
-            Some(remaining) => Some(crate::utils::time::saturating_after(
-                Timestamp::now(),
-                remaining,
-            )),
-            None => None,
-        };
+        let expires_at = storage
+            .get_kv_ttl(&key)
+            .await?
+            .map(|remaining| crate::utils::time::saturating_after(Timestamp::now(), remaining));
         if let Some(value) = storage.get_kv(&key).await? {
             kv_entries.push(SnapshotKvEntry {
                 key,
