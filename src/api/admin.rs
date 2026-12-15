@@ -379,7 +379,7 @@ pub async fn create_user(
                                     req.roles.clone()
                                 },
                                 active: req.active,
-                                created_at: chrono::Utc::now().to_rfc3339(),
+                                created_at: jiff::Timestamp::now().to_string(),
                                 last_login: None,
                             };
                             tracing::info!("Admin created user: {} ({})", req.username, user_id);

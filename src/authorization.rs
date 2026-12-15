@@ -6,7 +6,7 @@
 
 use crate::errors::{AuthError, Result};
 use async_trait::async_trait;
-use chrono::Timelike;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
@@ -121,9 +121,9 @@ impl AccessCondition {
                 timezone: _,
             } => {
                 // Time comparison is performed in UTC. The `timezone` field is
-                // reserved for future localised enforcement; integrating `chrono-tz`
+                // reserved for future localised enforcement; integrating `jiff`'s tz database
                 // will allow named-timezone conversion without further API changes.
-                let hour = chrono::Utc::now().hour() as u8;
+                let hour = TimeZone::UTC.to_datetime(jiff::Timestamp::now()).hour() as u8;
                 hour >= *start_hour && hour <= *end_hour
             }
             AccessCondition::IpWhitelist(ips) => context
