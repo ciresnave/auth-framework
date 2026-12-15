@@ -654,10 +654,7 @@ type RestoredKv = (String, Vec<u8>, Option<std::time::Duration>);
 
 /// A snapshot's KV entries, decoded, with the time to live each still has (entries that expired
 /// since the snapshot was taken are left out).
-fn decode_kv_entries(
-    snapshot: &MaintenanceSnapshot,
-    now: Timestamp,
-) -> Result<Vec<RestoredKv>> {
+fn decode_kv_entries(snapshot: &MaintenanceSnapshot, now: Timestamp) -> Result<Vec<RestoredKv>> {
     let mut decoded = Vec::with_capacity(snapshot.kv_entries.len());
     for entry in &snapshot.kv_entries {
         let value = BASE64_STANDARD.decode(&entry.value_base64).map_err(|e| {

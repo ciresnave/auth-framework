@@ -75,11 +75,17 @@ pub struct AuthToken {
     pub refresh_token: Option<String>,
 
     /// When the token was issued
-    #[serde(serialize_with = "crate::utils::time::serialize_timestamp", deserialize_with = "crate::utils::time::saved_timestamp")]
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
     pub issued_at: Timestamp,
 
     /// When the token expires
-    #[serde(serialize_with = "crate::utils::time::serialize_timestamp", deserialize_with = "crate::utils::time::saved_timestamp")]
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
     pub expires_at: Timestamp,
 
     /// Scopes granted to this token
@@ -571,14 +577,22 @@ pub struct TokenMetadata {
     pub revoked: bool,
 
     /// When the token was revoked (if applicable)
-    #[serde(default, serialize_with = "crate::utils::time::serialize_option_timestamp", deserialize_with = "crate::utils::time::saved_option_timestamp")]
+    #[serde(
+        default,
+        serialize_with = "crate::utils::time::serialize_option_timestamp",
+        deserialize_with = "crate::utils::time::saved_option_timestamp"
+    )]
     pub revoked_at: Option<Timestamp>,
 
     /// Reason for revocation
     pub revoked_reason: Option<String>,
 
     /// Last time this token was used
-    #[serde(default, serialize_with = "crate::utils::time::serialize_option_timestamp", deserialize_with = "crate::utils::time::saved_option_timestamp")]
+    #[serde(
+        default,
+        serialize_with = "crate::utils::time::serialize_option_timestamp",
+        deserialize_with = "crate::utils::time::saved_option_timestamp"
+    )]
     pub last_used: Option<Timestamp>,
 
     /// Number of times this token has been used

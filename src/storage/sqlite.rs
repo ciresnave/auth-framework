@@ -115,7 +115,7 @@ fn expires_at_secs(ttl: Duration) -> i64 {
 impl AuthStorage for SqliteStorage {
     async fn store_token(&self, token: &AuthToken) -> Result<()> {
         let data = serde_json::to_string(token).map_err(|e| AuthError::internal(e.to_string()))?;
-        let expires_at = token.expires_at.timestamp();
+        let expires_at = token.expires_at.as_second();
 
         sqlx::query(
             "INSERT INTO auth_tokens (token_id, user_id, access_token, data, expires_at)
@@ -480,7 +480,6 @@ impl AuthStorage for SqliteStorage {
 mod tests {
     use super::*;
     use crate::tokens::TokenMetadata;
-    use chrono::Utc;
     use std::collections::HashMap;
 
     async fn create_test_storage() -> SqliteStorage {
@@ -499,8 +498,8 @@ mod tests {
             subject: Some(user_id.to_string()),
             issuer: Some("test".to_string()),
             refresh_token: Some(format!("refresh_{id}")),
-            issued_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            issued_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             scopes: vec!["read".to_string()].into(),
             auth_method: "password".to_string(),
             client_id: Some("test_client".to_string()),

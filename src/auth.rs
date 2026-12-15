@@ -1235,8 +1235,8 @@ impl AuthFramework {
 
         let now = jiff::Timestamp::now();
         let issued_at = jiff::Timestamp::from_second(iat).unwrap_or(now);
-        let expires_at = jiff::Timestamp::from_second(exp)
-            .unwrap_or(now + jiff::SignedDuration::from_hours(1));
+        let expires_at =
+            jiff::Timestamp::from_second(exp).unwrap_or(now + jiff::SignedDuration::from_hours(1));
         let lifetime = Duration::try_from(expires_at.duration_since(now))
             .unwrap_or_else(|_| Duration::from_secs(1));
         let scopes = if scope.trim().is_empty() {

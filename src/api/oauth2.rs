@@ -701,7 +701,11 @@ async fn handle_authorization_code_grant(
         tracing::warn!("Failed to store refresh token: {:?}", e);
     }
 
-    let expires_in = token.expires_at.duration_since(token.issued_at).as_secs().max(0) as u64;
+    let expires_in = token
+        .expires_at
+        .duration_since(token.issued_at)
+        .as_secs()
+        .max(0) as u64;
     let response = TokenResponse {
         access_token: token.access_token,
         token_type: "Bearer".to_string(),
@@ -1284,7 +1288,11 @@ async fn handle_refresh_token_grant(
         );
     }
 
-    let expires_in = token.expires_at.duration_since(token.issued_at).as_secs().max(0) as u64;
+    let expires_in = token
+        .expires_at
+        .duration_since(token.issued_at)
+        .as_secs()
+        .max(0) as u64;
     let response = TokenResponse {
         access_token: token.access_token,
         token_type: "Bearer".to_string(),

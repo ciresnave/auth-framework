@@ -22,7 +22,6 @@ use crate::{
     authorization::{AbacPermission, AuthorizationEngine},
     tokens::AuthToken,
 };
-use chrono::TimeZone as _;
 use std::sync::Arc;
 use warp::{Filter, Rejection, Reply};
 
@@ -62,14 +61,10 @@ pub fn with_auth(
                 .map_err(|e| warp::reject::custom(AuthRejection { error: e }))?;
 
             // Convert the validated JwtClaims into an AuthToken
-            let exp_ts = chrono::Utc
-                .timestamp_opt(claims.exp, 0)
-                .single()
-                .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(3600));
-            let iat_ts = chrono::Utc
-                .timestamp_opt(claims.iat, 0)
-                .single()
-                .unwrap_or_else(chrono::Utc::now);
+            let exp_ts = jiff::Timestamp::from_second(claims.exp)
+                .unwrap_or_else(|_| jiff::Timestamp::now() + jiff::SignedDuration::from_secs(3600));
+            let iat_ts =
+                jiff::Timestamp::from_second(claims.iat).unwrap_or_else(|_| jiff::Timestamp::now());
             let scopes = claims
                 .scope
                 .split_whitespace()
@@ -403,15 +398,10 @@ fn validate_token_secure(token_str: &str) -> Result<AuthToken> {
         access_token: token_str.to_string(),
         refresh_token: None,
         token_type: Some("Bearer".to_string()),
-        expires_at: chrono::Utc
-            .timestamp_opt(exp, 0)
-            .single()
-            .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(3600)),
+        expires_at: jiff::Timestamp::from_second(exp)
+            .unwrap_or_else(|_| jiff::Timestamp::now() + jiff::SignedDuration::from_secs(3600)),
         scopes,
-        issued_at: chrono::Utc
-            .timestamp_opt(iat, 0)
-            .single()
-            .unwrap_or_else(chrono::Utc::now),
+        issued_at: jiff::Timestamp::from_second(iat).unwrap_or_else(|_| jiff::Timestamp::now()),
         auth_method: "jwt".to_string(),
         client_id: payload
             .get("client_id")

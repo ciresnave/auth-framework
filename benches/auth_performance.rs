@@ -209,7 +209,8 @@ fn bench_concurrent_operations(c: &mut Criterion) {
                                     access_token: format!("access_token_{}", i),
                                     refresh_token: Some(format!("refresh_token_{}", i)),
                                     token_type: Some("Bearer".to_string()),
-                                    expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+                                    expires_at: jiff::Timestamp::now()
+                                        + jiff::SignedDuration::from_hours(1),
                                     scopes: vec!["read".to_string()].into(),
                                     issued_at: jiff::Timestamp::now(),
                                     auth_method: "oauth2".to_string(),

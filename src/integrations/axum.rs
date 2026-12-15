@@ -354,7 +354,11 @@ async fn login_handler(
             &token.user_id,
             Some(auth.config().refresh_token_lifetime),
         )?),
-        expires_in: token.expires_at.duration_since(token.issued_at).as_secs().max(0) as u64,
+        expires_in: token
+            .expires_at
+            .duration_since(token.issued_at)
+            .as_secs()
+            .max(0) as u64,
         user: UserInfo {
             id: token.user_id.clone(),
             username: Some(request.username),
