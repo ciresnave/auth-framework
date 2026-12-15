@@ -483,7 +483,10 @@ pub enum RarRestriction {
     },
 
     /// Data volume limit
-    DataVolumeLimit { max_bytes: u64, period: SignedDuration },
+    DataVolumeLimit {
+        max_bytes: u64,
+        period: SignedDuration,
+    },
 
     /// IP address restriction
     IpRestriction {
