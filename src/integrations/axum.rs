@@ -354,7 +354,7 @@ async fn login_handler(
             &token.user_id,
             Some(auth.config().refresh_token_lifetime),
         )?),
-        expires_in: (token.expires_at - token.issued_at).num_seconds().max(0) as u64,
+        expires_in: token.expires_at.duration_since(token.issued_at).as_secs().max(0) as u64,
         user: UserInfo {
             id: token.user_id.clone(),
             username: Some(request.username),
@@ -561,9 +561,9 @@ async fn user_from_parts(
         .collect();
 
     let issued_at =
-        chrono::DateTime::from_timestamp(claims.iat, 0).unwrap_or_else(chrono::Utc::now);
-    let expires_at = chrono::DateTime::from_timestamp(claims.exp, 0)
-        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::hours(1));
+        jiff::Timestamp::from_second(claims.iat).unwrap_or_else(|_| jiff::Timestamp::now());
+    let expires_at = jiff::Timestamp::from_second(claims.exp)
+        .unwrap_or_else(|_| jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1));
 
     let token = AuthToken {
         token_id: claims.jti.clone(),

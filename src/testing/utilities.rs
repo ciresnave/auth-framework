@@ -196,9 +196,9 @@ impl AuthMethod for MockAuthMethod {
             access_token: format!("mock_token_{}", Uuid::new_v4()),
             refresh_token: Some(format!("refresh_{}", Uuid::new_v4())),
             token_type: Some("Bearer".to_string()),
-            expires_at: chrono::Utc::now() + chrono::Duration::seconds(3600),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_secs(3600),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
-            issued_at: chrono::Utc::now(),
+            issued_at: jiff::Timestamp::now(),
             auth_method: "mock".to_string(),
             subject: Some(user_id.clone()),
             issuer: Some("mock".to_string()),
@@ -223,9 +223,9 @@ impl AuthMethod for MockAuthMethod {
             access_token: "mock_refreshed_token".to_string(),
             refresh_token: Some("mock_new_refresh_token".to_string()),
             token_type: Some("Bearer".to_string()),
-            expires_at: chrono::Utc::now() + chrono::Duration::seconds(3600),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_secs(3600),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
-            issued_at: chrono::Utc::now(),
+            issued_at: jiff::Timestamp::now(),
             auth_method: "mock".to_string(),
             client_id: Some("test_client".to_string()),
             metadata: crate::tokens::TokenMetadata::default(),
@@ -525,7 +525,7 @@ impl AuthStorage for MockStorage {
             return Err(AuthError::internal("Mock storage configured to fail"));
         }
 
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         // Use DashMap deadlock-free retain operation
         self.tokens.retain(|_, token| token.expires_at > now);
@@ -577,14 +577,14 @@ pub mod helpers {
     /// assert_eq!(token.user_id, "user-1");
     /// ```
     pub fn create_test_token(user_id: &str) -> AuthToken {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         AuthToken {
             token_id: Uuid::new_v4().to_string(),
             user_id: user_id.to_string(),
             access_token: format!("test_token_{}", Uuid::new_v4()),
             refresh_token: Some(format!("refresh_token_{}", Uuid::new_v4())),
             token_type: Some("Bearer".to_string()),
-            expires_at: now + chrono::Duration::seconds(3600),
+            expires_at: now + jiff::SignedDuration::from_secs(3600),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
             issued_at: now,
             auth_method: "test".to_string(),
@@ -869,7 +869,7 @@ mod edge_tests {
         let _env = TestEnvironmentGuard::new().with_jwt_secret("test-secret");
         let storage = MockStorage::new();
         let mut expired_token = helpers::create_test_token("user1");
-        expired_token.expires_at = chrono::Utc::now() - chrono::Duration::seconds(10);
+        expired_token.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(10);
         let valid_token = helpers::create_test_token("user2");
         storage.store_token(&expired_token).await.unwrap();
         storage.store_token(&valid_token).await.unwrap();

@@ -4,7 +4,7 @@ use crate::errors::{AuthError, Result, TokenError};
 use crate::providers::{OAuthProvider, ProfileExtractor, ProviderProfile};
 #[cfg(feature = "rsa-verify")]
 use base64::Engine as _;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "rsa-verify")]
@@ -75,10 +75,12 @@ pub struct AuthToken {
     pub refresh_token: Option<String>,
 
     /// When the token was issued
-    pub issued_at: DateTime<Utc>,
+    #[serde(serialize_with = "crate::utils::time::serialize_timestamp", deserialize_with = "crate::utils::time::saved_timestamp")]
+    pub issued_at: Timestamp,
 
     /// When the token expires
-    pub expires_at: DateTime<Utc>,
+    #[serde(serialize_with = "crate::utils::time::serialize_timestamp", deserialize_with = "crate::utils::time::saved_timestamp")]
+    pub expires_at: Timestamp,
 
     /// Scopes granted to this token
     pub scopes: crate::types::Scopes,
@@ -108,9 +110,9 @@ pub struct AuthToken {
 impl<'r> FromRow<'r, sqlx::postgres::PgRow> for AuthToken {
     fn from_row(row: &'r sqlx::postgres::PgRow) -> std::result::Result<Self, sqlx::Error> {
         use sqlx::Row;
-        let instant = |column: &str| -> std::result::Result<DateTime<Utc>, sqlx::Error> {
+        let instant = |column: &str| -> std::result::Result<Timestamp, sqlx::Error> {
             let micros: i64 = row.try_get(column)?;
-            DateTime::from_timestamp_micros(micros).ok_or_else(|| sqlx::Error::ColumnDecode {
+            Timestamp::from_microsecond(micros).map_err(|_| sqlx::Error::ColumnDecode {
                 index: column.to_string(),
                 source: "timestamp out of range".into(),
             })
@@ -175,13 +177,13 @@ impl std::fmt::Debug for AuthToken {
 /// ```rust
 /// use auth_framework::tokens::{AuthToken, TokenMetadata};
 /// use auth_framework::types::{Scopes, Permissions, Roles};
-/// use chrono::{Utc, Duration};
+/// use jiff::{Timestamp, SignedDuration};
 ///
 /// let token = AuthToken::builder("user123", "token456", "access_token_here")
 ///     .scopes(Scopes::new(vec!["read".to_string(), "write".to_string()]))
 ///     .permissions(Permissions::new(vec!["admin".to_string()]))
 ///     .roles(Roles::new(vec!["user".to_string()]))
-///     .expires_at(Utc::now() + Duration::hours(1))
+///     .expires_at(Timestamp::now() + SignedDuration::from_hours(1))
 ///     .client_id("client123")
 ///     .build();
 /// ```
@@ -194,8 +196,8 @@ pub struct AuthTokenBuilder {
     subject: Option<String>,
     issuer: Option<String>,
     refresh_token: Option<String>,
-    issued_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
     scopes: crate::types::Scopes,
     auth_method: String,
     client_id: Option<String>,
@@ -248,7 +250,7 @@ impl AuthTokenBuilder {
         user_id: impl Into<String>,
         access_token: impl Into<String>,
     ) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             token_id: token_id.into(),
             user_id: user_id.into(),
@@ -258,7 +260,7 @@ impl AuthTokenBuilder {
             issuer: None,
             refresh_token: None,
             issued_at: now,
-            expires_at: now + chrono::Duration::hours(1),
+            expires_at: now + jiff::SignedDuration::from_hours(1),
             scopes: crate::types::Scopes::empty(),
             auth_method: "unknown".to_string(),
             client_id: None,
@@ -343,15 +345,15 @@ impl AuthTokenBuilder {
     ///
     /// ```rust
     /// use auth_framework::tokens::AuthToken;
-    /// use chrono::Utc;
+    /// use jiff::Timestamp;
     ///
-    /// let now = Utc::now();
+    /// let now = Timestamp::now();
     /// let token = AuthToken::builder("t1", "u1", "access")
     ///     .issued_at(now)
     ///     .build();
     /// assert_eq!(token.issued_at, now);
     /// ```
-    pub fn issued_at(mut self, issued_at: DateTime<Utc>) -> Self {
+    pub fn issued_at(mut self, issued_at: Timestamp) -> Self {
         self.issued_at = issued_at;
         self
     }
@@ -362,14 +364,14 @@ impl AuthTokenBuilder {
     ///
     /// ```rust
     /// use auth_framework::tokens::AuthToken;
-    /// use chrono::{Utc, Duration};
+    /// use jiff::{Timestamp, SignedDuration};
     ///
-    /// let expires = Utc::now() + Duration::hours(2);
+    /// let expires = Timestamp::now() + SignedDuration::from_hours(2);
     /// let token = AuthToken::builder("t1", "u1", "access")
     ///     .expires_at(expires)
     ///     .build();
     /// ```
-    pub fn expires_at(mut self, expires_at: DateTime<Utc>) -> Self {
+    pub fn expires_at(mut self, expires_at: Timestamp) -> Self {
         self.expires_at = expires_at;
         self
     }
@@ -535,7 +537,7 @@ impl AuthToken {
     /// use auth_framework::tokens::AuthToken;
     ///
     /// let token = AuthToken::builder("token123", "user456", "access_token")
-    ///     .expires_at(chrono::Utc::now() + chrono::Duration::hours(2))
+    ///     .expires_at(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(2))
     ///     .build();
     /// ```
     pub fn builder(
@@ -569,13 +571,15 @@ pub struct TokenMetadata {
     pub revoked: bool,
 
     /// When the token was revoked (if applicable)
-    pub revoked_at: Option<DateTime<Utc>>,
+    #[serde(default, serialize_with = "crate::utils::time::serialize_option_timestamp", deserialize_with = "crate::utils::time::saved_option_timestamp")]
+    pub revoked_at: Option<Timestamp>,
 
     /// Reason for revocation
     pub revoked_reason: Option<String>,
 
     /// Last time this token was used
-    pub last_used: Option<DateTime<Utc>>,
+    #[serde(default, serialize_with = "crate::utils::time::serialize_option_timestamp", deserialize_with = "crate::utils::time::saved_option_timestamp")]
+    pub last_used: Option<Timestamp>,
 
     /// Number of times this token has been used
     pub use_count: u64,
@@ -960,9 +964,7 @@ impl AuthToken {
         expires_in: std::time::Duration,
         auth_method: impl Into<String>,
     ) -> Self {
-        let now = Utc::now();
-        let expires_in_chrono =
-            chrono::Duration::from_std(expires_in).unwrap_or(chrono::Duration::hours(1));
+        let now = Timestamp::now();
 
         Self {
             token_id: Uuid::new_v4().to_string(),
@@ -973,7 +975,7 @@ impl AuthToken {
             subject: None,
             issuer: None,
             issued_at: now,
-            expires_at: now + expires_in_chrono,
+            expires_at: crate::utils::time::saturating_after(now, expires_in),
             scopes: crate::types::Scopes::empty(),
             auth_method: auth_method.into(),
             client_id: None,
@@ -1018,12 +1020,12 @@ impl AuthToken {
     ///
     /// ```rust
     /// use auth_framework::tokens::AuthToken;
-    /// use chrono::Utc;
+    /// use jiff::Timestamp;
     ///
     /// let token = AuthToken::builder("t1", "u1", "access").build();
-    /// assert!(token.expires_at() > Utc::now());
+    /// assert!(token.expires_at() > Timestamp::now());
     /// ```
-    pub fn expires_at(&self) -> DateTime<Utc> {
+    pub fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 
@@ -1102,7 +1104,7 @@ impl AuthToken {
     /// assert!(!token.is_expired()); // 1-hour default
     /// ```
     pub fn is_expired(&self) -> bool {
-        Utc::now() > self.expires_at
+        Timestamp::now() > self.expires_at
     }
 
     /// Check if the token is expiring within the given duration.
@@ -1117,7 +1119,7 @@ impl AuthToken {
     /// assert!(token.is_expiring(Duration::from_secs(7200))); // within 2 hours
     /// ```
     pub fn is_expiring(&self, within: Duration) -> bool {
-        Utc::now() + within > self.expires_at
+        crate::utils::time::saturating_after(Timestamp::now(), within) > self.expires_at
     }
 
     /// Check if the token has been revoked.
@@ -1195,7 +1197,7 @@ impl AuthToken {
     /// ```
     pub fn revoke(&mut self, reason: Option<String>) {
         self.metadata.revoked = true;
-        self.metadata.revoked_at = Some(Utc::now());
+        self.metadata.revoked_at = Some(Timestamp::now());
         self.metadata.revoked_reason = reason;
     }
 
@@ -1212,7 +1214,7 @@ impl AuthToken {
     /// assert_eq!(token.metadata.use_count, 1);
     /// ```
     pub fn mark_used(&mut self) {
-        self.metadata.last_used = Some(Utc::now());
+        self.metadata.last_used = Some(Timestamp::now());
         self.metadata.use_count += 1;
     }
 
@@ -1332,9 +1334,9 @@ impl AuthToken {
     /// assert!(token.time_until_expiry() > Duration::ZERO);
     /// ```
     pub fn time_until_expiry(&self) -> Duration {
-        let now = Utc::now();
+        let now = Timestamp::now();
         if self.expires_at > now {
-            (self.expires_at - now).to_std().unwrap_or(Duration::ZERO)
+            Duration::try_from(self.expires_at.duration_since(now)).unwrap_or(Duration::ZERO)
         } else {
             Duration::ZERO
         }
@@ -1908,16 +1910,16 @@ impl TokenManager {
         client_id: Option<&str>,
     ) -> Result<String> {
         let lifetime = lifetime.unwrap_or(self.default_lifetime);
-        let now = Utc::now();
-        let exp = now + chrono::Duration::from_std(lifetime).unwrap_or(chrono::Duration::hours(1));
+        let now = Timestamp::now();
+        let exp = crate::utils::time::saturating_after(now, lifetime);
 
         let claims = JwtClaims {
             sub: user_id,
             iss: self.issuer.clone(),
             aud: self.audience.clone(),
-            exp: exp.timestamp(),
-            iat: now.timestamp(),
-            nbf: now.timestamp(),
+            exp: exp.as_second(),
+            iat: now.as_second(),
+            nbf: now.as_second(),
             jti: Uuid::new_v4().to_string(),
             scope: scopes.join(" "),
             permissions: None,

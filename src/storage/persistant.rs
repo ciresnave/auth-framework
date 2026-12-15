@@ -75,14 +75,7 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 }
 
 /// The time left until `expires_at`, never below [`MIN_TTL`].
-fn ttl_until(expires_at: chrono::DateTime<chrono::Utc>) -> Duration {
-    (expires_at - chrono::Utc::now())
-        .to_std()
-        .unwrap_or(MIN_TTL)
-        .max(MIN_TTL)
-}
-
-fn session_ttl_until(expires_at: jiff::Timestamp) -> Duration {
+fn ttl_until(expires_at: jiff::Timestamp) -> Duration {
     Duration::try_from(expires_at.duration_since(jiff::Timestamp::now()))
         .unwrap_or(MIN_TTL)
         .max(MIN_TTL)
@@ -324,7 +317,7 @@ impl<K: KvBackend + 'static> AuthStorage for PersistantStorage<K> {
             encode(data)?,
             &session_indexes(&data.user_id, session_id),
             |old| Ok(session_indexes(&decode::<SessionData>(old)?.user_id, session_id).to_vec()),
-            Some(session_ttl_until(data.expires_at)),
+            Some(ttl_until(data.expires_at)),
         )
         .await
     }

@@ -1233,12 +1233,11 @@ impl AuthFramework {
             ..
         } = claims;
 
-        let now = chrono::Utc::now();
-        let issued_at = chrono::DateTime::<chrono::Utc>::from_timestamp(iat, 0).unwrap_or(now);
-        let expires_at = chrono::DateTime::<chrono::Utc>::from_timestamp(exp, 0)
-            .unwrap_or(now + chrono::Duration::hours(1));
-        let lifetime = (expires_at - now)
-            .to_std()
+        let now = jiff::Timestamp::now();
+        let issued_at = jiff::Timestamp::from_second(iat).unwrap_or(now);
+        let expires_at = jiff::Timestamp::from_second(exp)
+            .unwrap_or(now + jiff::SignedDuration::from_hours(1));
+        let lifetime = Duration::try_from(expires_at.duration_since(now))
             .unwrap_or_else(|_| Duration::from_secs(1));
         let scopes = if scope.trim().is_empty() {
             Vec::new()
@@ -1432,7 +1431,7 @@ impl AuthFramework {
             && ensure_issued_after_revocation(
                 self.storage.as_ref(),
                 &token.user_id,
-                token.issued_at.timestamp_millis(),
+                token.issued_at.as_millisecond(),
             )
             .await
             .is_ok();
@@ -1641,8 +1640,7 @@ impl AuthFramework {
             .validate_jwt_token(&token.access_token)
             .map(|claims| claims.jti)
             .unwrap_or_else(|_| token.token_id.clone());
-        let remaining = (token.expires_at - chrono::Utc::now())
-            .to_std()
+        let remaining = Duration::try_from(token.expires_at.duration_since(jiff::Timestamp::now()))
             .unwrap_or_default()
             .max(Duration::from_secs(60));
         self.storage

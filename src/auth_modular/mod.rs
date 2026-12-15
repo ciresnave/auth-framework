@@ -662,12 +662,11 @@ impl AuthFramework {
             ..
         } = claims;
 
-        let now = chrono::Utc::now();
-        let issued_at = chrono::DateTime::<chrono::Utc>::from_timestamp(iat, 0).unwrap_or(now);
-        let expires_at = chrono::DateTime::<chrono::Utc>::from_timestamp(exp, 0)
-            .unwrap_or(now + chrono::Duration::hours(1));
-        let lifetime = (expires_at - now)
-            .to_std()
+        let now = jiff::Timestamp::now();
+        let issued_at = jiff::Timestamp::from_second(iat).unwrap_or(now);
+        let expires_at = jiff::Timestamp::from_second(exp)
+            .unwrap_or(now + jiff::SignedDuration::from_hours(1));
+        let lifetime = std::time::Duration::try_from(expires_at.duration_since(now))
             .unwrap_or_else(|_| std::time::Duration::from_secs(1));
         let scopes = if scope.trim().is_empty() {
             Vec::new()
@@ -1280,7 +1279,7 @@ mod tests {
             .token_manager()
             .create_auth_token("user-123", vec!["read".to_string()], "jwt", None)
             .expect("token creation should succeed");
-        token.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+        token.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(1);
 
         let valid = framework
             .validate_token(&token)

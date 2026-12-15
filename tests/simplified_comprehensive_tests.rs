@@ -16,7 +16,6 @@ use auth_framework::{
     storage::{AuthStorage, MemoryStorage, SessionData},
     tokens::TokenMetadata,
 };
-use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,7 +50,7 @@ mod test_helpers {
     }
 
     pub fn create_test_token(user_id: &str) -> AuthToken {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
 
         AuthToken {
             token_id: Uuid::new_v4().to_string(),
@@ -62,7 +61,7 @@ mod test_helpers {
             issuer: Some("test-issuer".to_string()),
             refresh_token: Some(format!("refresh_token_{}", Uuid::new_v4())),
             issued_at: now,
-            expires_at: now + chrono::Duration::hours(1),
+            expires_at: now + jiff::SignedDuration::from_hours(1),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
             auth_method: "jwt".to_string(),
             client_id: Some("test-client".to_string()),
@@ -312,11 +311,11 @@ mod token_tests {
     #[test]
     fn test_token_expiration() {
         let mut token = create_test_token("user123");
-        let past_time = Utc::now() - chrono::Duration::hours(2);
+        let past_time = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2);
         token.expires_at = past_time;
 
         // Token should be considered expired
-        assert!(token.expires_at < Utc::now());
+        assert!(token.expires_at < jiff::Timestamp::now());
     }
 }
 

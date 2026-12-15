@@ -52,6 +52,30 @@ where
     ))
 }
 
+/// [`saved_timestamp`] for an optional time (`null` or absent is `None`).
+pub(crate) fn saved_option_timestamp<'de, D>(deserializer: D) -> Result<Option<Timestamp>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = <Option<String> as serde::Deserialize>::deserialize(deserializer)?;
+    text.map(|t| parse_saved(&t).ok_or_else(|| serde::de::Error::custom("invalid timestamp")))
+        .transpose()
+}
+
+/// [`serialize_timestamp`] for an optional time.
+pub(crate) fn serialize_option_timestamp<S>(
+    time: &Option<Timestamp>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    match time {
+        Some(t) => serialize_timestamp(t, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
 /// `start` plus `lifetime`, ending at [`Timestamp::MAX`] rather than overflowing.
 pub(crate) fn saturating_after(start: Timestamp, lifetime: std::time::Duration) -> Timestamp {
     start.checked_add(lifetime).unwrap_or(Timestamp::MAX)

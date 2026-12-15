@@ -189,7 +189,7 @@ async fn pg_cleanup_expired() {
 
     let mut expired_token =
         AuthToken::new("pg_exp_user", "pg_exp_at", Duration::from_secs(1), "test");
-    expired_token.expires_at = chrono::Utc::now() - chrono::Duration::seconds(120);
+    expired_token.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(120);
     storage.store_token(&expired_token).await.unwrap();
 
     let valid_token = AuthToken::new(

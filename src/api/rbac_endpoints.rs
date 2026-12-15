@@ -881,7 +881,6 @@ mod tests {
     // Helper function to create test auth token
     fn create_test_token(permissions: Vec<&str>) -> AuthToken {
         use crate::tokens::TokenMetadata;
-        use chrono::Utc;
 
         AuthToken {
             token_id: "test_token_123".to_string(),
@@ -891,8 +890,8 @@ mod tests {
             subject: Some("test_user".to_string()),
             issuer: Some("auth-framework".to_string()),
             refresh_token: Some("test_refresh_token".to_string()),
-            issued_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::hours(1),
+            issued_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
             auth_method: "password".to_string(),
             client_id: Some("test_client".to_string()),

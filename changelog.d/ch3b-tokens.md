@@ -1,0 +1,2 @@
+- **Breaking:** `AuthToken::issued_at` and `expires_at`, `TokenMetadata::revoked_at` and `last_used`, and the `AuthToken` builder's `issued_at` and `expires_at` are now `jiff::Timestamp` instead of `chrono::DateTime<Utc>`. Stored tokens keep the same JSON form, so existing records load unchanged.
+- A token lifetime too large to add to the current time now ends at the latest representable time instead of falling back to one hour.
