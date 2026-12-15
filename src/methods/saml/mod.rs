@@ -249,17 +249,12 @@ impl SamlAuthMethod {
     /// Parse ISO 8601 timestamp to SystemTime
     /// Used for SAML assertion timestamp validation
     pub fn parse_timestamp(&self, timestamp: &str) -> Result<SystemTime> {
-        use chrono::DateTime;
-
         // Try to parse as ISO 8601 datetime
-        let datetime = DateTime::parse_from_rfc3339(timestamp)
-            .or_else(|_| DateTime::parse_from_str(timestamp, "%Y-%m-%dT%H:%M:%S%.fZ"))
-            .or_else(|_| DateTime::parse_from_str(timestamp, "%Y-%m-%dT%H:%M:%SZ"))
-            .map_err(|_| {
-                AuthError::validation(format!("Invalid timestamp format: {}", timestamp))
-            })?;
+        let datetime: jiff::Timestamp = timestamp.parse().map_err(|_| {
+            AuthError::validation(format!("Invalid timestamp format: {}", timestamp))
+        })?;
 
-        Ok(SystemTime::UNIX_EPOCH + Duration::from_secs(datetime.timestamp() as u64))
+        Ok(SystemTime::UNIX_EPOCH + Duration::from_secs(datetime.as_second().max(0) as u64))
     }
 
     /// Validate SAML assertion timestamps and issuer
@@ -647,7 +642,6 @@ impl Default for SamlAuthMethod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
 
     #[tokio::test]
     async fn test_saml_method_creation() {
@@ -818,7 +812,7 @@ mod tests {
                     not_before: None,
                     not_on_or_after: None,
                 }),
-                issue_instant: Some(Utc::now().to_rfc3339()),
+                issue_instant: Some(jiff::Timestamp::now().to_string()),
             }]),
         };
 
