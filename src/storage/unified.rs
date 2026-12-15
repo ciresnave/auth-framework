@@ -365,7 +365,7 @@ impl AuthStorage for UnifiedStorage {
             StorageKey::Token(token.token_id.clone()),
             StorageData::Token(Box::new(token.clone())),
             Some(Duration::from_secs(
-                (token.expires_at.timestamp() - jiff::Timestamp::now().as_second()) as u64,
+                (token.expires_at.as_second() - jiff::Timestamp::now().as_second()) as u64,
             )),
         )?;
 
@@ -374,7 +374,7 @@ impl AuthStorage for UnifiedStorage {
             StorageKey::AccessToken(token.access_token.clone()),
             StorageData::TokenRef(token.token_id.clone()),
             Some(Duration::from_secs(
-                (token.expires_at.timestamp() - jiff::Timestamp::now().as_second()) as u64,
+                (token.expires_at.as_second() - jiff::Timestamp::now().as_second()) as u64,
             )),
         )?;
 
@@ -770,8 +770,8 @@ mod pooled_defaults {
             subject: None,
             issuer: None,
             refresh_token: None,
-            issued_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now(),
+            issued_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now(),
             scopes: Vec::new().into(),
             auth_method: String::new(),
             client_id: None,
@@ -810,8 +810,8 @@ mod tests {
             subject: Some(user_id.to_string()),
             issuer: Some("test".to_string()),
             refresh_token: None,
-            issued_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            issued_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             scopes: vec!["read".to_string()].into(),
             auth_method: "password".to_string(),
             client_id: Some("test-client".to_string()),

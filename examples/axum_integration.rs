@@ -194,8 +194,8 @@ async fn login_handler(
         Ok(token) => {
             let expires_in = token
                 .expires_at
-                .signed_duration_since(token.issued_at)
-                .num_seconds()
+                .duration_since(token.issued_at)
+                .as_secs()
                 .unsigned_abs();
             (
                 StatusCode::OK,

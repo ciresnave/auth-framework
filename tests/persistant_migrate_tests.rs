@@ -47,7 +47,7 @@ async fn a_sqlite_database_arrives_in_persistant_storage_intact() {
         tokens.push(t);
     }
     let mut expired = create_test_token("gone");
-    expired.expires_at = chrono::Utc::now() - chrono::Duration::seconds(30);
+    expired.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(30);
     old.store_token(&expired).await.unwrap();
 
     old.store_session("s-live", &session("s-live", "even", 600))

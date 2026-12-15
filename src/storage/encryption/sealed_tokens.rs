@@ -75,13 +75,15 @@ pub(super) fn warn_legacy_row_once_a_minute() {
     }
 }
 
-pub(super) fn ttl_until(expires_at: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
-    let ms = (expires_at - chrono::Utc::now()).num_milliseconds();
-    (ms > 0).then(|| Duration::from_millis(ms as u64))
+pub(super) fn ttl_until(expires_at: jiff::Timestamp) -> Option<Duration> {
+    let ms = expires_at
+        .duration_since(jiff::Timestamp::now())
+        .as_millis();
+    (ms > 0).then(|| Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX)))
 }
 
 fn live(token: &AuthToken) -> bool {
-    token.expires_at > chrono::Utc::now()
+    token.expires_at > jiff::Timestamp::now()
 }
 
 impl<T> EncryptedStorage<T>
@@ -677,7 +679,7 @@ mod tests {
     async fn expired_tokens_are_not_returned() {
         let w = wrapper(false);
         let mut t = tok("a", "u", "acc");
-        t.expires_at = chrono::Utc::now() - chrono::Duration::seconds(5);
+        t.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(5);
         w.store_token(&t).await.unwrap();
         assert!(w.get_token("a").await.unwrap().is_none());
         assert!(w.list_user_tokens("u").await.unwrap().is_empty());

@@ -188,10 +188,10 @@ pub async fn validate_api_token(
         subject: Some(user_id_str.clone()),
         issuer: Some(token_obj.iss.clone()),
         refresh_token: None,
-        issued_at: chrono::DateTime::from_timestamp(token_obj.iat, 0)
-            .unwrap_or_else(chrono::Utc::now),
-        expires_at: chrono::DateTime::from_timestamp(token_obj.exp, 0)
-            .unwrap_or_else(chrono::Utc::now),
+        issued_at: jiff::Timestamp::from_second(token_obj.iat)
+            .unwrap_or_else(|_| jiff::Timestamp::now()),
+        expires_at: jiff::Timestamp::from_second(token_obj.exp)
+            .unwrap_or_else(|_| jiff::Timestamp::now()),
         scopes: token_obj
             .scope
             .split_whitespace()

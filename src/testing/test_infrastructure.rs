@@ -273,7 +273,6 @@ pub mod containers {
 pub mod test_data {
     use crate::storage::SessionData;
     use crate::tokens::AuthToken;
-    use chrono::Utc;
     use ring::rand::{SecureRandom, SystemRandom};
 
     /// Generate cryptographically secure test data.
@@ -300,8 +299,8 @@ pub mod test_data {
             subject: Some(user_id.to_string()),
             issuer: Some("auth-framework-test".to_string()),
             refresh_token: None,
-            issued_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::seconds(3600),
+            issued_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + jiff::SignedDuration::from_secs(3600),
             scopes: vec!["read".to_string(), "write".to_string()].into(),
             auth_method: "test".to_string(),
             client_id: Some("test-client".to_string()),

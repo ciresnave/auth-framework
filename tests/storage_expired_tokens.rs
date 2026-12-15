@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 fn token(id: &str, user: &str, lives_seconds: i64) -> AuthToken {
     AuthToken::builder(id, user, format!("access-{id}"))
-        .expires_at(chrono::Utc::now() + chrono::Duration::seconds(lives_seconds))
+        .expires_at(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(lives_seconds))
         .build()
 }
 

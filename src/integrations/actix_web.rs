@@ -19,7 +19,6 @@ use actix_web::{
     web,
 };
 #[cfg(feature = "actix-integration")]
-use chrono::TimeZone;
 #[cfg(feature = "actix-integration")]
 use futures_util::future::{LocalBoxFuture, Ready, ready};
 #[cfg(feature = "actix-integration")]
@@ -167,10 +166,10 @@ where
                             // Convert claims to AuthToken and insert into extensions
                             // `validate_access_jwt` already verified exp/iat are in range for the
                             // jsonwebtoken crate, but timestamp_opt can still return None for
-                            // values outside chrono's range (before ~1678 or after ~2262).
+                            // values outside jiff's range (before -9999 or after 9999).
                             // Fall back to UNIX_EPOCH: issued_at looks ancient, expires_at
                             // looks long-expired — both are the safe direction.
-                            let fallback = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
+                            let fallback = jiff::Timestamp::UNIX_EPOCH;
                             let token = AuthToken {
                                 token_id: claims.jti.clone(),
                                 user_id: claims.sub.clone(),
@@ -179,13 +178,9 @@ where
                                 token_type: Some("Bearer".to_string()),
                                 subject: Some(claims.sub.clone()),
                                 issuer: Some(claims.iss.clone()),
-                                issued_at: chrono::Utc
-                                    .timestamp_opt(claims.iat, 0)
-                                    .single()
+                                issued_at: jiff::Timestamp::from_second(claims.iat)
                                     .unwrap_or(fallback),
-                                expires_at: chrono::Utc
-                                    .timestamp_opt(claims.exp, 0)
-                                    .single()
+                                expires_at: jiff::Timestamp::from_second(claims.exp)
                                     .unwrap_or(fallback),
                                 scopes: claims
                                     .scope

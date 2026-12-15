@@ -503,7 +503,7 @@ pub async fn handle_saml_acs(
     let token_data = serde_json::json!({
         "access_token": token.access_token,
         "token_type": "Bearer",
-        "expires_in": (token.expires_at - token.issued_at).num_seconds().max(0) as u64,
+        "expires_in": token.expires_at.duration_since(token.issued_at).as_secs().max(0) as u64,
         "refresh_token": token.refresh_token,
         "user_id": username,
         "authentication_method": "saml",

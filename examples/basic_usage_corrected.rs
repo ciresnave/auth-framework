@@ -14,7 +14,6 @@ use auth_framework::{
     storage::{AuthStorage, MemoryStorage, SessionData},
     tokens::TokenMetadata,
 };
-use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -118,7 +117,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn create_test_token(
     user_profile: &ProviderProfile,
 ) -> Result<AuthToken, Box<dyn std::error::Error>> {
-    let now = Utc::now();
+    let now = jiff::Timestamp::now();
     let user_id = user_profile.id.as_ref().unwrap().clone();
 
     Ok(AuthToken {
@@ -130,7 +129,7 @@ fn create_test_token(
         issuer: Some("auth-framework-demo".to_string()),
         refresh_token: Some(format!("refresh_{}", uuid::Uuid::new_v4())),
         issued_at: now,
-        expires_at: now + chrono::Duration::hours(1),
+        expires_at: now + jiff::SignedDuration::from_hours(1),
         scopes: vec!["read".to_string(), "write".to_string()].into(),
         auth_method: "jwt".to_string(),
         client_id: Some("demo-client".to_string()),

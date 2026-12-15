@@ -23,7 +23,7 @@ use crate::storage::encryption::StorageEncryption;
 use crate::tokens::AuthToken;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -36,7 +36,11 @@ const SNAPSHOT_FORMAT_VERSION: u32 = 1;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotManifest {
     pub format_version: u32,
-    pub created_at: DateTime<Utc>,
+    #[serde(
+        deserialize_with = "crate::utils::time::saved_timestamp",
+        serialize_with = "crate::utils::time::serialize_timestamp"
+    )]
+    pub created_at: Timestamp,
     pub storage_backend: String,
     pub user_count: usize,
     pub role_count: usize,
@@ -65,8 +69,13 @@ pub struct SnapshotKvEntry {
     /// Absolute expiry of the entry at backup time. `None` = the entry did
     /// not expire. Omitted from the file when `None`, so snapshots (and
     /// their checksums) written before this field existed stay valid.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::utils::time::saved_option_timestamp",
+        serialize_with = "crate::utils::time::serialize_option_timestamp"
+    )]
+    pub expires_at: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for SnapshotKvEntry {
@@ -93,10 +102,10 @@ enum RestoreTtl {
     Expired,
 }
 
-fn restore_ttl(expires_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> RestoreTtl {
+fn restore_ttl(expires_at: Option<Timestamp>, now: Timestamp) -> RestoreTtl {
     match expires_at {
         None => RestoreTtl::Forever,
-        Some(expires_at) => match (expires_at - now).to_std() {
+        Some(expires_at) => match std::time::Duration::try_from(expires_at.duration_since(now)) {
             Ok(remaining) if !remaining.is_zero() => RestoreTtl::Remaining(remaining),
             _ => RestoreTtl::Expired,
         },
@@ -331,14 +340,10 @@ async fn collect_snapshot(framework: &AuthFramework) -> Result<MaintenanceSnapsh
         // The TTL is read BEFORE the value: an entry that expires in
         // between then yields a TTL and no value (skipped), never a value
         // whose expiry was lost and which restore would make permanent.
-        let expires_at = match storage.get_kv_ttl(&key).await? {
-            Some(remaining) => Some(
-                Utc::now()
-                    + chrono::Duration::from_std(remaining)
-                        .map_err(|e| AuthError::internal(format!("Invalid KV TTL: {e}")))?,
-            ),
-            None => None,
-        };
+        let expires_at = storage
+            .get_kv_ttl(&key)
+            .await?
+            .map(|remaining| crate::utils::time::saturating_after(Timestamp::now(), remaining));
         if let Some(value) = storage.get_kv(&key).await? {
             kv_entries.push(SnapshotKvEntry {
                 key,
@@ -350,7 +355,7 @@ async fn collect_snapshot(framework: &AuthFramework) -> Result<MaintenanceSnapsh
 
     let manifest = SnapshotManifest {
         format_version: SNAPSHOT_FORMAT_VERSION,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         storage_backend: storage_backend_name(&framework.config().storage).to_string(),
         user_count: snapshot_users.len(),
         role_count: roles.len(),
@@ -590,7 +595,7 @@ async fn restore_from_file_with(
 
     // Decode every KV entry BEFORE anything is reset, so a bad entry
     // cannot leave the store wiped and half-restored.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let kv_to_restore = decode_kv_entries(&snapshot, now)?;
 
     if dry_run {
@@ -646,10 +651,7 @@ type RestoredKv = (String, Vec<u8>, Option<std::time::Duration>);
 
 /// A snapshot's KV entries, decoded, with the time to live each still has (entries that expired
 /// since the snapshot was taken are left out).
-fn decode_kv_entries(
-    snapshot: &MaintenanceSnapshot,
-    now: DateTime<Utc>,
-) -> Result<Vec<RestoredKv>> {
+fn decode_kv_entries(snapshot: &MaintenanceSnapshot, now: Timestamp) -> Result<Vec<RestoredKv>> {
     let mut decoded = Vec::with_capacity(snapshot.kv_entries.len());
     for entry in &snapshot.kv_entries {
         let value = BASE64_STANDARD.decode(&entry.value_base64).map_err(|e| {
@@ -711,7 +713,7 @@ async fn write_snapshot(
 fn build_migration_template(backend: &str, migration_name: &str, original_name: &str) -> String {
     format!(
         "-- AuthFramework migration template\n-- Backend: {backend}\n-- Name: {original_name}\n-- Generated at: {}\n\n-- Replace this placeholder with idempotent DDL for {migration_name}.\n-- Prefer CREATE TABLE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS where supported.\n\nBEGIN;\n\n-- Add migration SQL here\n\nCOMMIT;\n",
-        Utc::now().to_rfc3339(),
+        Timestamp::now(),
     )
 }
 
@@ -738,7 +740,7 @@ async fn create_migration_template_for_backend(
 
     let file_name = format!(
         "{}_{}.sql",
-        Utc::now().format("%Y%m%d%H%M%S"),
+        Timestamp::now().strftime("%Y%m%d%H%M%S"),
         sanitized_name
     );
     let path = directory.join(file_name);
@@ -1238,14 +1240,14 @@ mod tests {
 
     #[test]
     fn restore_ttl_maps_expiry_to_action() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         assert_eq!(restore_ttl(None, now), RestoreTtl::Forever);
         assert_eq!(
-            restore_ttl(Some(now + chrono::Duration::seconds(90)), now),
+            restore_ttl(now.checked_add(Duration::from_secs(90)).ok(), now),
             RestoreTtl::Remaining(Duration::from_secs(90))
         );
         assert_eq!(
-            restore_ttl(Some(now - chrono::Duration::seconds(1)), now),
+            restore_ttl(now.checked_sub(Duration::from_secs(1)).ok(), now),
             RestoreTtl::Expired
         );
         assert_eq!(restore_ttl(Some(now), now), RestoreTtl::Expired);

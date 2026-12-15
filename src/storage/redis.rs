@@ -518,13 +518,13 @@ impl AuthStorage for RedisStorage {
 
         // Reject already-expired tokens rather than re-activating them with a
         // fresh TTL (SEC-H1).
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         if token.expires_at <= now {
             return Err(AuthError::Storage(StorageError::operation_failed(
                 "Cannot store an already-expired token".to_string(),
             )));
         }
-        let ttl = (token.expires_at - now).num_seconds() as u64;
+        let ttl = token.expires_at.duration_since(now).as_secs() as u64;
 
         // Serialize token
         let token_data = serde_json::to_string(token)

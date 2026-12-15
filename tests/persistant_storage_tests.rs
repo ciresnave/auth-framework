@@ -228,7 +228,7 @@ async fn sqlite_storage_meets_the_same_contract() {
 async fn an_expired_token_is_invisible_at_once() {
     let s = PersistantStorage::in_memory();
     let mut t = create_test_token("exp");
-    t.expires_at = chrono::Utc::now() - chrono::Duration::seconds(5);
+    t.expires_at = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(5);
     s.store_token(&t).await.unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(s.get_token(&t.token_id).await.unwrap().is_none());

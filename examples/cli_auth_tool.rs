@@ -11,7 +11,6 @@ use auth_framework::{
     providers::ProviderProfile,
     storage::{AuthStorage, MemoryStorage, SessionData},
 };
-use chrono::Utc;
 use std::{
     collections::HashMap,
     io::{self, Write},
@@ -295,7 +294,7 @@ impl AuthCli {
                 println!("\n🎫 Your Active Tokens:");
                 for (i, token) in tokens.iter().enumerate() {
                     let is_current = token.token_id == current_token.token_id;
-                    let status = if token.expires_at < Utc::now() {
+                    let status = if token.expires_at < jiff::Timestamp::now() {
                         "EXPIRED"
                     } else if is_current {
                         "CURRENT"
@@ -450,7 +449,7 @@ impl AuthCli {
             let tokens = self.storage.list_user_tokens(user_id).await?;
             for token in tokens {
                 total_tokens += 1;
-                let status = if token.expires_at < Utc::now() {
+                let status = if token.expires_at < jiff::Timestamp::now() {
                     "EXPIRED"
                 } else {
                     "ACTIVE"
