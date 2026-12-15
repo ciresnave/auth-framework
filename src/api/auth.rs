@@ -1032,7 +1032,7 @@ pub async fn register(
 
     // Generate user ID
     let user_id = format!("user_{}", uuid::Uuid::new_v4().as_simple());
-    let created_at = chrono::Utc::now().to_rfc3339();
+    let created_at = jiff::Timestamp::now().to_string();
 
     // Build user record
     let user_data = serde_json::json!({
