@@ -476,7 +476,7 @@ impl AuthStorage for UnifiedStorage {
     async fn store_session(&self, session_id: &str, session: &SessionData) -> Result<()> {
         // Store the main session
         let ttl = Some(Duration::from_secs(
-            (session.expires_at.timestamp() - jiff::Timestamp::now().as_second()) as u64,
+            (session.expires_at.as_second() - jiff::Timestamp::now().as_second()) as u64,
         ));
 
         self.store_internal(
@@ -786,9 +786,9 @@ mod pooled_defaults {
         SessionData {
             session_id: String::new(),
             user_id: String::new(),
-            created_at: chrono::Utc::now(),
-            last_activity: chrono::Utc::now(),
-            expires_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
+            last_activity: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now(),
             ip_address: None,
             user_agent: None,
             data: HashMap::new(),

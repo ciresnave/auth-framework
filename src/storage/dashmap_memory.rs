@@ -625,7 +625,8 @@ impl AuthStorage for DashMapMemoryStorage {
             let user_id = timestamped.session.user_id.clone();
 
             // Expired either by the store's own time to live or by the session's `expires_at`.
-            if timestamped.is_expired() || timestamped.session.expires_at <= chrono::Utc::now() {
+            if timestamped.is_expired() || timestamped.session.expires_at <= jiff::Timestamp::now()
+            {
                 drop(timestamped);
                 self.sessions.remove(session_id);
 
@@ -1008,9 +1009,9 @@ mod tests {
         let session = SessionData {
             session_id: "test-session".to_string(),
             user_id: "test-user".to_string(),
-            created_at: chrono::Utc::now(),
-            last_activity: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            created_at: jiff::Timestamp::now(),
+            last_activity: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(3600),
             ip_address: Some("192.168.1.1".to_string()),
             user_agent: Some("test-agent".to_string()),
             data: HashMap::new(),

@@ -503,8 +503,8 @@ pub async fn get_sessions(
                                 device: s.user_agent.unwrap_or_default(),
                                 location: String::new(),
                                 ip_address: s.ip_address.unwrap_or_default(),
-                                created_at: s.created_at.to_rfc3339(),
-                                last_active: s.last_activity.to_rfc3339(),
+                                created_at: s.created_at.to_string(),
+                                last_active: s.last_activity.to_string(),
                                 is_current: false,
                             })
                             .collect();

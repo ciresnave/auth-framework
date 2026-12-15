@@ -330,9 +330,9 @@ pub mod test_data {
         SessionData {
             session_id,
             user_id: user_id.to_string(),
-            created_at: Utc::now(),
-            last_activity: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::seconds(7200),
+            created_at: jiff::Timestamp::now(),
+            last_activity: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(7200),
             ip_address: Some("127.0.0.1".to_string()),
             user_agent: Some("Test Agent".to_string()),
             data: std::collections::HashMap::new(),

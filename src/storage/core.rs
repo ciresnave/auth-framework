@@ -444,13 +444,25 @@ pub struct SessionData {
     pub user_id: String,
 
     /// When the session was created
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub created_at: jiff::Timestamp,
 
     /// When the session expires
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub expires_at: jiff::Timestamp,
 
     /// Last activity timestamp
-    pub last_activity: chrono::DateTime<chrono::Utc>,
+    #[serde(
+        serialize_with = "crate::utils::time::serialize_timestamp",
+        deserialize_with = "crate::utils::time::saved_timestamp"
+    )]
+    pub last_activity: jiff::Timestamp,
 
     /// IP address of the session
     pub ip_address: Option<String>,
@@ -1159,7 +1171,11 @@ impl AuthStorage for RedisStorage {
             StorageError::serialization(format!("Session serialization failed: {e}"))
         })?;
 
-        let ttl = (data.expires_at - chrono::Utc::now()).num_seconds().max(1);
+        let ttl = data
+            .expires_at
+            .duration_since(jiff::Timestamp::now())
+            .as_secs()
+            .max(1);
 
         let _: () = redis::cmd("SETEX")
             .arg(&session_key)
@@ -1447,21 +1463,19 @@ impl SessionData {
     /// Use [`with_metadata`](SessionData::with_metadata) to attach IP and
     /// user-agent information after construction.
     ///
-    /// # Panics
-    /// If `expires_in` conversion to `chrono::Duration` fails catastrophically.
+    /// A lifetime that would pass the latest representable time ends at that time.
     pub fn new(
         session_id: impl Into<String>,
         user_id: impl Into<String>,
         expires_in: Duration,
     ) -> Self {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
 
         Self {
             session_id: session_id.into(),
             user_id: user_id.into(),
             created_at: now,
-            expires_at: now
-                + chrono::Duration::from_std(expires_in).unwrap_or(chrono::Duration::hours(1)),
+            expires_at: crate::utils::time::saturating_after(now, expires_in),
             last_activity: now,
             ip_address: None,
             user_agent: None,
@@ -1471,7 +1485,7 @@ impl SessionData {
 
     /// Check if the session has expired.
     pub fn is_expired(&self) -> bool {
-        chrono::Utc::now() > self.expires_at
+        jiff::Timestamp::now() > self.expires_at
     }
 
     /// Return the remaining lifetime of this session.
@@ -1479,8 +1493,8 @@ impl SessionData {
     /// Returns [`Duration::ZERO`](std::time::Duration::ZERO) when the session
     /// has already expired.
     pub fn time_until_expiry(&self) -> std::time::Duration {
-        let remaining = self.expires_at - chrono::Utc::now();
-        remaining.to_std().unwrap_or(std::time::Duration::ZERO)
+        let remaining = self.expires_at.duration_since(jiff::Timestamp::now());
+        std::time::Duration::try_from(remaining).unwrap_or(std::time::Duration::ZERO)
     }
 
     /// Check if the session is still active (not expired).
@@ -1490,7 +1504,7 @@ impl SessionData {
 
     /// Update the last activity timestamp.
     pub fn update_activity(&mut self) {
-        self.last_activity = chrono::Utc::now();
+        self.last_activity = jiff::Timestamp::now();
     }
 
     /// Set session metadata (IP address and user-agent) in one call.
@@ -2057,12 +2071,23 @@ mod tests {
 
     // ── Session expiration ──────────────────────────────────────────
 
+    #[test]
+    fn a_session_stored_by_an_earlier_release_loads_and_is_written_back_unchanged() {
+        let saved = concat!(
+            r#"{"session_id":"s","user_id":"u","created_at":"2026-01-02T03:04:05.120Z","#,
+            r#""expires_at":"2026-01-02T04:04:05.123456789Z","last_activity":"2026-01-02T03:04:05Z","#,
+            r#""ip_address":null,"user_agent":null,"data":{}}"#
+        );
+        let session: SessionData = serde_json::from_str(saved).unwrap();
+        assert_eq!(serde_json::to_string(&session).unwrap(), saved);
+    }
+
     #[tokio::test]
     async fn test_session_is_expired() {
         let mut session = SessionData::new("exp1", "u1", Duration::from_secs(3600));
         assert!(!session.is_expired());
 
-        session.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+        session.expires_at = jiff::Timestamp::now() - std::time::Duration::from_secs(1);
         assert!(session.is_expired());
     }
 

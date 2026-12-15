@@ -11,12 +11,12 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 fn session(id: &str, user: &str, lives: i64) -> SessionData {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     SessionData {
         session_id: id.to_string(),
         user_id: user.to_string(),
         created_at: now,
-        expires_at: now + chrono::Duration::seconds(lives),
+        expires_at: now + jiff::SignedDuration::from_secs(lives),
         last_activity: now,
         ip_address: None,
         user_agent: None,

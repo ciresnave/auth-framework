@@ -156,14 +156,14 @@ fn create_test_token(
 fn create_test_session(
     user_profile: &ProviderProfile,
 ) -> Result<SessionData, Box<dyn std::error::Error>> {
-    let now = Utc::now();
+    let now = jiff::Timestamp::now();
     let user_id = user_profile.id.as_ref().unwrap().clone();
 
     Ok(SessionData {
         session_id: uuid::Uuid::new_v4().to_string(),
         user_id,
         created_at: now,
-        expires_at: now + chrono::Duration::hours(1),
+        expires_at: now + std::time::Duration::from_secs(3600),
         last_activity: now,
         ip_address: Some("127.0.0.1".to_string()),
         user_agent: Some("Example Browser/1.0".to_string()),

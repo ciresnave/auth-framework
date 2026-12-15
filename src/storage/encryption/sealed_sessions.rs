@@ -10,7 +10,7 @@
 //! against the record they point at, a delete removes the legacy row, then the sealed record, then
 //! the membership entry, and legacy rows are read through only while `allow_plaintext_reads` is true.
 
-use super::sealed_tokens::{storage_err, ttl_until, warn_legacy_row_once_a_minute};
+use super::sealed_tokens::{storage_err, warn_legacy_row_once_a_minute};
 use super::*;
 
 const SESS: &str = "sess:";
@@ -19,7 +19,15 @@ const D_SESSION_ID: &str = "session_id";
 const D_USER: &str = "user_id";
 
 fn live(s: &SessionData) -> bool {
-    s.expires_at > chrono::Utc::now()
+    s.expires_at > jiff::Timestamp::now()
+}
+
+/// The time left until `expires_at`, to the millisecond; `None` once it has passed.
+fn ttl_until(expires_at: jiff::Timestamp) -> Option<Duration> {
+    let ms = expires_at
+        .duration_since(jiff::Timestamp::now())
+        .as_millis();
+    (ms > 0).then(|| Duration::from_millis(ms as u64))
 }
 
 impl<T> EncryptedStorage<T>
@@ -286,12 +294,12 @@ mod tests {
     use crate::storage::MemoryStorage;
 
     fn sess(id: &str, user: &str) -> SessionData {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         SessionData {
             session_id: id.into(),
             user_id: user.into(),
             created_at: now,
-            expires_at: now + chrono::Duration::hours(1),
+            expires_at: now + std::time::Duration::from_secs(3600),
             last_activity: now,
             ip_address: Some("ip-canary".into()),
             user_agent: Some("ua-canary".into()),
@@ -357,7 +365,7 @@ mod tests {
     async fn expired_sessions_are_not_returned_or_counted() {
         let w = wrapper(false);
         let mut s = sess("s1", "u1");
-        s.expires_at = chrono::Utc::now() - chrono::Duration::seconds(5);
+        s.expires_at = jiff::Timestamp::now() - std::time::Duration::from_secs(5);
         w.store_session("s1", &s).await.unwrap();
         assert!(w.get_session("s1").await.unwrap().is_none());
         assert_eq!(w.count_active_sessions().await.unwrap(), 0);
@@ -476,7 +484,7 @@ mod tests {
             .await
             .unwrap();
         let mut dead = sess("dead", "u1");
-        dead.expires_at = chrono::Utc::now() - chrono::Duration::hours(1);
+        dead.expires_at = jiff::Timestamp::now() - std::time::Duration::from_secs(3600);
         w.inner.store_session("dead", &dead).await.unwrap();
 
         let listed = w.list_user_sessions("u1").await.unwrap();

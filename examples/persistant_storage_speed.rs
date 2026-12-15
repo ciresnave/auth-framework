@@ -47,12 +47,12 @@ where
 }
 
 fn session(id: &str, user: &str) -> SessionData {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     SessionData {
         session_id: id.to_string(),
         user_id: user.to_string(),
         created_at: now,
-        expires_at: now + chrono::Duration::hours(1),
+        expires_at: now + std::time::Duration::from_secs(3600),
         last_activity: now,
         ip_address: None,
         user_agent: None,

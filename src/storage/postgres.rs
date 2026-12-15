@@ -410,7 +410,7 @@ impl AuthStorage for PostgresStorage {
         .bind(session_id)
         .bind(&data.user_id)
         .bind(serde_json::to_value(data).unwrap_or_default())
-        .bind(data.expires_at.timestamp_micros())
+        .bind(data.expires_at.as_microsecond())
         .execute(&self.pool)
         .await
         .map_err(|e| {
@@ -450,7 +450,7 @@ impl AuthStorage for PostgresStorage {
                         e
                     )))
                 })?;
-            Ok(Some(session).filter(|s| s.expires_at > chrono::Utc::now()))
+            Ok(Some(session).filter(|s| s.expires_at > jiff::Timestamp::now()))
         } else {
             Ok(None)
         }

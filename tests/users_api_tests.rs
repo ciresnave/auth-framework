@@ -628,9 +628,9 @@ mod users_api_tests {
         let session_data = SessionData {
             session_id: session_id.clone(),
             user_id: uid_b.clone(),
-            created_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
-            last_activity: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
+            expires_at: jiff::Timestamp::now() + std::time::Duration::from_secs(3600),
+            last_activity: jiff::Timestamp::now(),
             ip_address: None,
             user_agent: None,
             data: Default::default(),

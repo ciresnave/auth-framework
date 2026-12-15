@@ -17,12 +17,12 @@ fn token(id: &str, user: &str, lives_seconds: i64) -> AuthToken {
 }
 
 fn session(id: &str, user: &str, lives_seconds: i64) -> SessionData {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     SessionData {
         session_id: id.to_string(),
         user_id: user.to_string(),
-        created_at: now - chrono::Duration::hours(2),
-        expires_at: now + chrono::Duration::seconds(lives_seconds),
+        created_at: now - std::time::Duration::from_secs(7200),
+        expires_at: now + jiff::SignedDuration::from_secs(lives_seconds),
         last_activity: now,
         ip_address: None,
         user_agent: None,
