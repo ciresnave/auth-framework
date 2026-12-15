@@ -149,7 +149,7 @@ jobs:
     name: CodeRipper portfolio check
     permissions:
       contents: read
-    uses: ciresnave/coderipper/.github/workflows/portfolio.yml@e2e7fb0adb5f0037c02284f3fa1f2aca683a8fec # portfolio.yml sets coderipper 0.48.18
+    uses: ciresnave/coderipper/.github/workflows/portfolio.yml@45a0463244e120efaa6b79a8e4ffd2ee98d13a8a # portfolio.yml sets coderipper 0.48.27
 
   msrv:
     name: MSRV Verification

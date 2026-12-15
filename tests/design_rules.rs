@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Standing design rules from the patent decisions (docs/ROADMAP.md, "Standing design rules", CireSnave
+//! Standing design rules (docs/ROADMAP.md, "Standing design rules", CireSnave
 //! 2026-11-07), as source scans so that a later change cannot add a redirect or a subscription silently.
 //!
-//! * R1 (US 9,397,990): `src/protocols/macaroons.rs` has first-party caveats only.
-//! * R2 (US 11,349,844): the continuous-access and CAEP code never redirects on an event.
-//! * R3 (US 11,349,844, claim 7): the same code never subscribes to a central service.
+//! * R1: `src/protocols/macaroons.rs` has first-party caveats only.
+//! * R2: the continuous-access and CAEP code never redirects on an event.
+//! * R3: the same code never subscribes to a central service.
 //!
 //! Scope: the three files named above, plus every file under `src/` that names `RequireStepUp`, `CaepRuleAction`
 //! or `AllowWithStepUp` (a redirect is sent by the HTTP layer, so that is where one would be added).
@@ -283,7 +283,7 @@ fn r2_r3_events_never_redirect_or_subscribe() {
         assert_eq!(
             violations(&code, EVENT_FORBIDDEN),
             Vec::<String>::new(),
-            "{name} breaks a standing design rule (docs/ROADMAP.md R2/R3, US 11,349,844)"
+            "{name} breaks a standing design rule (docs/ROADMAP.md R2/R3)"
         );
     }
 }
@@ -303,7 +303,7 @@ fn r2_no_server_file_that_handles_a_step_up_decision_redirects() {
         assert_eq!(
             violations(code, REDIRECT_WORDS),
             Vec::<String>::new(),
-            "{name} handles a step-up decision and redirects (docs/ROADMAP.md R2, US 11,349,844)"
+            "{name} handles a step-up decision and redirects (docs/ROADMAP.md R2)"
         );
     }
 }
@@ -318,7 +318,7 @@ fn r1_macaroons_are_first_party_only() {
     assert_eq!(
         violations(&code, MACAROON_FORBIDDEN),
         Vec::<String>::new(),
-        "macaroons.rs breaks standing design rule R1 (docs/ROADMAP.md, US 9,397,990)"
+        "macaroons.rs breaks standing design rule R1 (docs/ROADMAP.md)"
     );
 }
 

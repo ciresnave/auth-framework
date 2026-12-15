@@ -33,7 +33,7 @@ This means the roadmap should optimize for:
 
 ### Product Status
 
-- Current crate version: `0.6.0-rc364`
+- Current crate version: `0.6.0-rc365`
 - The crate already includes substantial functionality across authentication, authorization, API server, admin UI, monitoring, deployment, storage, and web integrations.
 - The project direction is now explicitly shifting toward a batteries-included default build with opt-out feature reduction for optimization-focused users.
 - `cargo check --all-features` currently passes.
@@ -424,34 +424,34 @@ CireSnave 2026-11-06, verbatim: *"Auth-framework should include full key managem
 
 Suggested order after G0 (release numbers are the PM's): AC1, AC2, AC3, then KM1-KM3 (G2, G3 and G9 need the key model), G1-G6 as the build needs them, AC5 and AC6 with G9, KM4-KM8 alongside G3/G5, then G7, G8, G10.
 
-### Standing design rules from the patent decisions (CireSnave, 2026-11-07)
+### Standing design rules (CireSnave, 2026-11-07)
 
 CireSnave, verbatim: *"First-party macaroons are fine.  On continuous access evaluation, go with your recommendation to never add that redirect on an event; answer with a "re-authenticate" challenge the client handles, and do not add a subscribe-to-central-service flow."*
 
-These are standing rules, not backlog. They bind every change to the files named below; changing one needs a fresh claim chart first (`docs/PATENT-SWEEP-CHARTS.md`) and CireSnave's decision.
+These are standing rules, not backlog. They bind every change to the files named below; changing one needs CireSnave's decision first.
 
-| Rule | Reason | What it means in code | Where it is enforced |
-|---|---|---|---|
-| **R1. Macaroons carry first-party caveats only.** No third-party caveat, no discharge macaroon, no issuer-introspection mode. | Google, US 9,397,990: the claims need third-party caveats and discharges. Related: P5 (US 11,595,215). | `Macaroon` holds first-party caveats; a credential that carries a third-party caveat is refused on load. Verification is local. | `src/protocols/macaroons.rs` note at `Macaroon`; `tests/design_rules.rs` (no third-party or discharge API); the existing refusal test in that module |
-| **R2. A revocation or policy event never causes a redirect.** An event may revoke, quarantine, log or notify, and may require step-up by answering the next request with a "re-authenticate" challenge that the client handles. The server does not send the user to the identity provider because of an event. | Microsoft, US 11,349,844: the claims need an event from a central service that makes the receiver revoke the session and redirect the user to the identity provider (P1). | `CaepRuleAction::RequireStepUp` is a decision the caller turns into a challenge on the client's next request, never a `Location` header. | `src/server/security/caep_continuous_access.rs` notes at `CaepRuleAction`, `process_event`, `execute_actions`; `tests/design_rules.rs` |
-| **R3. No subscribe-to-central-service flow.** The receiver is handed events (`process_event`); it makes no subscription call to a central conditional-access or session-event service and holds no subscription state. | Microsoft, US 11,349,844, claim 7 (P2). | Event delivery is the integrator's transport; the crate exposes handlers, not a client for such a service. | the same notes; `tests/design_rules.rs` |
+| Rule | What it means in code | Where it is enforced |
+|---|---|---|
+| **R1. Macaroons carry first-party caveats only.** No third-party caveat, no discharge macaroon, no issuer-introspection mode. | `Macaroon` holds first-party caveats; a credential that carries a third-party caveat is refused on load. Verification is local. | `src/protocols/macaroons.rs` note at `Macaroon`; `tests/design_rules.rs` (no third-party or discharge API); the existing refusal test in that module |
+| **R2. A revocation or policy event never causes a redirect.** An event may revoke, quarantine, log or notify, and may require step-up by answering the next request with a "re-authenticate" challenge that the client handles. The server does not send the user to the identity provider because of an event. | `CaepRuleAction::RequireStepUp` is a decision the caller turns into a challenge on the client's next request, never a `Location` header. | `src/server/security/caep_continuous_access.rs` notes at `CaepRuleAction`, `process_event`, `execute_actions`; `tests/design_rules.rs` |
+| **R3. No subscribe-to-central-service flow.** The receiver is handed events (`process_event`); it makes no subscription call to a central conditional-access or session-event service and holds no subscription state. | Event delivery is the integrator's transport; the crate exposes handlers, not a client for such a service. | the same notes; `tests/design_rules.rs` |
 
 The re-authenticate challenge is the standing answer to "what should a client do when access is revoked or stepped up": return the challenge (a 401 with a `WWW-Authenticate` or an error body the client's own code handles), and let the client decide whether and where to send the user. `CaepRuleAction::reauthenticate_challenge()` renders it (a 401 with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, RFC 9470); the integrator's HTTP layer sends it on the client's next request. `tests/design_rules.rs` scans the three files above and also every file under `src/` that names `RequireStepUp`, `CaepRuleAction` or `AllowWithStepUp`, so a route that turned the decision into a redirect is caught; a redirect written in a file that never names the decision is not, and is out of that scan's reach.
 
-### Do not build otherwise (patent sweep, 2026-10-25)
+### Do not build
 
-Each row is a design constraint from `docs/PATENT-SWEEP-CHARTS.md`: an element of a patent's independent claims that this crate does not do. Not legal advice. Changing any row needs a fresh chart first.
+Standing design constraints: this crate does not do the following. Changing any row needs CireSnave's decision first.
 
-| # | Do not build | Patent | Where the crate stays clear |
-|---|---|---|---|
-| P1 | An event received from a central service that makes the receiver revoke a session and redirect the user to the identity provider for re-authentication | US11349844B2 | CAEP handling revokes by back-channel logout and `RequireStepUp` only logs; no redirect (`src/server/security/caep_continuous_access.rs`) |
-| P2 | A resource provider subscribing to a central conditional-access / session-event service | US11349844B2 (claim 7) | The receiver is handed events (`process_event`); it makes no subscription call |
-| P3 | A device identifier or fingerprint placed inside the token or cookie given to the client and recomputed and compared on each request | US8959650B1 | Session ids are random and the fingerprint is server-side state (`src/security/secure_session.rs`) |
-| P4 | Cross-tenant single sign-on: letting an authentication at one tenant satisfy authentication at another tenant of the same user | US9369456B2 | Tenants are isolated frameworks with per-tenant sessions (`src/tenant/registry.rs`) |
-| P5 | A macaroon issuer-introspection mode (the issuer authenticates a macaroon the resource server hands back) | US11595215B1 | Verification is local |
-| P7 | A first device on one user account that requests a restricted activity, and a second device on a second account that displays an authentication input and an authorization input and sends the authorizing signal, where content common to both accounts is not restricted (watch: not read beyond claim 1 of each) | Apple US10142835B2; US10516997B2 (active, ~2033) | The AS has no restricted-account-authority model: an interaction is approved by the resource owner, not by a second account's authority over a first account's restricted content (`src/protocols/gnap_interaction.rs`, `gnap.rs`) |
-| P8 | A transferable access or refresh token bound to a service identifier, created for a long-running operation | IBM US11122035B2 (active, ~2039) (watch) | No transferable refresh token; the continuation token rotates and is not given to another service |
-| P6 | A weighted reputation formula over threat feeds; a device-tier-dependent key-rotation window or alert on old-key use; usage-monitoring key deactivation; a policy dry-run diff report | US10681071B1; US10462152B2; US9424419B1; US12443741B2 | See the design-around notes in `docs/PATENT-SWEEP.md` |
+| # | Do not build | Where the crate stays clear |
+|---|---|---|
+| P1 | An event received from a central service that makes the receiver revoke a session and redirect the user to the identity provider for re-authentication | CAEP handling revokes by back-channel logout and `RequireStepUp` only logs; no redirect (`src/server/security/caep_continuous_access.rs`) |
+| P2 | A resource provider subscribing to a central conditional-access / session-event service | The receiver is handed events (`process_event`); it makes no subscription call |
+| P3 | A device identifier or fingerprint placed inside the token or cookie given to the client and recomputed and compared on each request | Session ids are random and the fingerprint is server-side state (`src/security/secure_session.rs`) |
+| P4 | Cross-tenant single sign-on: letting an authentication at one tenant satisfy authentication at another tenant of the same user | Tenants are isolated frameworks with per-tenant sessions (`src/tenant/registry.rs`) |
+| P5 | A macaroon issuer-introspection mode (the issuer authenticates a macaroon the resource server hands back) | Verification is local |
+| P7 | A first device on one user account that requests a restricted activity, and a second device on a second account that displays an authentication input and an authorization input and sends the authorizing signal, where content common to both accounts is not restricted (watch: not read beyond claim 1 of each) | The AS has no restricted-account-authority model: an interaction is approved by the resource owner, not by a second account's authority over a first account's restricted content (`src/protocols/gnap_interaction.rs`, `gnap.rs`) |
+| P8 | A transferable access or refresh token bound to a service identifier, created for a long-running operation | No transferable refresh token; the continuation token rotates and is not given to another service |
+| P6 | A weighted reputation formula over threat feeds; a device-tier-dependent key-rotation window or alert on old-key use; usage-monitoring key deactivation; a policy dry-run diff report | Not implemented |
 
 ### Community and Project Hygiene
 
