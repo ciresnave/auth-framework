@@ -64,7 +64,7 @@ curl http://localhost:8080/api/v1/health
       "token_manager": "healthy",
       "memory": "healthy"
     },
-    "version": "0.6.0-rc364",
+    "version": "0.6.0-rc365",
     "uptime": "0h 12m 03s"
   }
 }
