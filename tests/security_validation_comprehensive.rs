@@ -81,11 +81,7 @@ impl std::future::IntoFuture for TestRequest {
                 }
                 None => axum::body::Body::empty(),
             };
-            let response = self
-                .app
-                .oneshot(builder.body(body).unwrap())
-                .await
-                .unwrap();
+            let response = self.app.oneshot(builder.body(body).unwrap()).await.unwrap();
             let status = response.status();
             let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
