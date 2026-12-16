@@ -5,6 +5,13 @@ All notable changes to the AuthFramework project will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-rc110] - 2026-12-16
+
+### Fixed
+
+- Migration: a role assignment whose expiry has already passed is now reported as skipped (a warning, `warnings_generated`, and `"status":"skipped"` in the manifest) instead of being counted as migrated. Dry runs report it the same way. Backport of the follow-up to #534.
+- Migration: user assignments in TOML configuration files accept a native TOML datetime (`expires_at = 2030-01-01T00:00:00Z`) as well as a quoted string. A datetime with no offset is still rejected.
+
 ## [0.5.0-rc109] - 2026-12-14
 
 ### Fixed
