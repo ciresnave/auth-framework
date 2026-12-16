@@ -7,7 +7,6 @@
 mod sqlite_ttl_rounding_tests {
     use auth_framework::storage::AuthStorage;
     use auth_framework::storage::sqlite::SqliteStorage;
-    use chrono::Utc;
     use std::time::Duration;
 
     async fn storage() -> SqliteStorage {
@@ -25,7 +24,7 @@ mod sqlite_ttl_rounding_tests {
     /// truncated expiry (whole second + 1) then falls before the true expiry (+2.3 s or so).
     async fn align_to_late_in_the_second() {
         loop {
-            let ms = Utc::now().timestamp_subsec_millis();
+            let ms = jiff::Timestamp::now().subsec_nanosecond() / 1_000_000;
             if (800..900).contains(&ms) {
                 return;
             }

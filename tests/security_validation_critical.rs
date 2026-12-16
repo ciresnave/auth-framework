@@ -4,7 +4,7 @@
 use auth_framework::{
     AuthConfig, AuthFramework, testing::test_infrastructure::TestEnvironmentGuard,
 };
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +41,7 @@ async fn test_jwt_signature_validation() {
         sub: "admin".to_string(),
         iss: "auth-framework".to_string(),
         aud: "auth-framework".to_string(),
-        exp: (Utc::now() + Duration::hours(1)).timestamp(),
+        exp: (Timestamp::now() + SignedDuration::from_hours(1)).as_second(),
         iat: now,
         nbf: now,
         jti: "test-jwt-id".to_string(),

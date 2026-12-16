@@ -153,7 +153,6 @@
   serde_json = "1.0.145"
 
   # Time handling
-  chrono = { version = "0.4.42", features = ["serde"] }
   jiff   = { version = "1.1.0", features = ["serde"] }
 
   # UUID generation
@@ -453,8 +452,8 @@
   ], optional = true }
   tokio-postgres = { version = "0.7.14", optional = true }
   # AuthStorage over PersistAnt (docs/DESIGN-AUTH-STORAGE.md in PersistAnt). Off by default.
-  persistant-kv = { version = "0.18.40", optional = true }
-  persistant-sqlx = { version = "0.18.40", default-features = false, features = ["sqlite"], optional = true }
+  persistant-kv = { version = "0.30.2", optional = true }
+  persistant-sqlx = { version = "0.30.2", default-features = false, features = ["sqlite"], optional = true }
 
   # Testing infrastructure (optional)
   html-escape    = "0.3.0"

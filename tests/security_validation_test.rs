@@ -10,7 +10,7 @@ use auth_framework::{
     testing::test_infrastructure::TestEnvironmentGuard,
 };
 use base64::engine::{Engine, general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,7 @@ async fn test_jwt_signature_bypass_prevention() {
         sub: "admin".to_string(),
         iss: "auth-framework".to_string(),
         aud: "auth-framework".to_string(),
-        exp: (Utc::now() + Duration::hours(1)).timestamp(),
+        exp: (Timestamp::now() + SignedDuration::from_hours(1)).as_second(),
         iat: now,
         nbf: now,
         jti: "malicious-jwt-id".to_string(),

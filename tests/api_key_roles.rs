@@ -74,7 +74,7 @@ async fn a_row_written_before_roles_existed_reads_as_api_user() {
     // A pre-roles row as an older release stored it: the raw key as the row name, no role field.
     let old_row = serde_json::json!({
         "user_id": "alice",
-        "created_at": chrono::Utc::now(),
+        "created_at": jiff::Timestamp::now(),
         "expires_at": null,
     });
     storage

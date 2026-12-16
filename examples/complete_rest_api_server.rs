@@ -26,8 +26,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create auth configuration
     let auth_config = AuthConfig::new()
         .secret("your-super-secret-jwt-key-change-this-in-production".to_string())
-        .token_lifetime(chrono::Duration::hours(1).to_std().unwrap())
-        .refresh_token_lifetime(chrono::Duration::days(7).to_std().unwrap());
+        .token_lifetime(std::time::Duration::from_secs(60 * 60))
+        .refresh_token_lifetime(std::time::Duration::from_secs(7 * 24 * 60 * 60));
 
     // Initialize AuthFramework
     let auth_framework = Arc::new(AuthFramework::new(auth_config));
