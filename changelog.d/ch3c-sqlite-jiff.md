@@ -1,0 +1,1 @@
+`auth-storage-sqlite` no longer depends on `chrono`: expiry times for stored keys, tokens and sessions are read from `jiff::Timestamp::now()` (CH3c). Stored values are unchanged (whole seconds since the Unix epoch), so no migration is needed. Checked by the crate's 16 unit tests, including `test_kv_with_ttl_expired` and `test_cleanup_expired`.
