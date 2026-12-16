@@ -551,7 +551,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auth-framework"
-version = "0.6.0-rc370"
+version = "0.6.0-rc371"
 dependencies = [
  "actix-web",
  "aes",
@@ -569,7 +569,6 @@ dependencies = [
  "bs58",
  "bumpalo",
  "chacha20poly1305",
- "chrono",
  "clap",
  "colored",
  "config",
@@ -673,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "auth-storage-sqlite"
-version = "0.6.0-rc370"
+version = "0.6.0-rc371"
 dependencies = [
  "async-trait",
  "auth-framework",
@@ -1191,9 +1190,9 @@ dependencies = [
 
 [[package]]
 name = "capant"
-version = "0.1.16"
+version = "0.1.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "827fe0d881929cd8a9a167ac631c04d2634a2768ae486f0ae1d79acbbb3660e0"
+checksum = "f123158d249a807216428145628cfe2528a3b8a60a368c2f69648a7042ce7a32"
 
 [[package]]
 name = "cast"
@@ -1276,11 +1275,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2894,7 +2891,7 @@ checksum = "617aaa3557aef3810a6369d0a99fac8a080891b68bd9f9812a1eeda0c0730cbd"
 dependencies = [
  "cfg-if",
  "libc",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3404,7 +3401,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3421,7 +3418,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3511,7 +3508,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3729,7 +3726,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4575,7 +4572,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4770,28 +4767,28 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "persistant-blob"
-version = "0.18.40"
+version = "0.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1a0c08099f1e6a4f64fbff5c793402fed05d9fd1f23afba879fb45dcba225e6"
+checksum = "1a5d0909df3d32e258747268316a00c6be7c95d34937bbb82e613f071d8208d4"
 dependencies = [
  "persistant-core",
 ]
 
 [[package]]
 name = "persistant-core"
-version = "0.18.40"
+version = "0.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f581038161ac6c48b69ecd691d8b36c462934ac9003ab00864d8684cbc7c466b"
+checksum = "1e1fe6e112c145ccd85dde92f55cbb00693e330c0793c8e46d5eacf0c11aea33"
 dependencies = [
  "capant",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "persistant-kv"
-version = "0.18.40"
+version = "0.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c1dbfc1bf317dbc51f497771f94a7ee815efd8a40066410548269ee79bfa3a1"
+checksum = "8c3a6af9b5351e25cf59bfc1342f6023a9073cd9b3a709f8f5ae091cd41c7e0f"
 dependencies = [
  "persistant-blob",
  "persistant-core",
@@ -4802,23 +4799,25 @@ dependencies = [
 
 [[package]]
 name = "persistant-relational"
-version = "0.18.40"
+version = "0.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a24599ac09d469fb6c0010d161a1b4c1c38187eb9cc65859056ff36d6fb2587c"
+checksum = "8c97c52cdb5c9312588e7902f2f750b156fcb5ac76acec292aa37bc872ce1225"
 dependencies = [
+ "jiff 1.1.0",
  "persistant-core",
+ "tokio",
  "unisql-core",
 ]
 
 [[package]]
 name = "persistant-sqlx"
-version = "0.18.40"
+version = "0.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a03d848d1c456f74879fafff1bc75a8a359883654ae9fa45d56cb60cff7d8ec"
+checksum = "3afcff6a6ef8230c356f422d577ba0cb585183bcb7d82d1729be405b6f239330"
 dependencies = [
  "bytes",
- "chrono",
  "futures-core",
+ "jiff 1.1.0",
  "persistant-core",
  "persistant-relational",
  "sqlx",
@@ -6666,7 +6665,6 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "cfg-if",
- "chrono",
  "crc",
  "crossbeam-queue",
  "either",
@@ -6743,7 +6741,6 @@ dependencies = [
  "bitflags 2.13.2",
  "byteorder",
  "bytes",
- "chrono",
  "crc",
  "digest 0.11.3",
  "dotenvy",
@@ -6772,7 +6769,6 @@ dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
  "byteorder",
- "chrono",
  "crc",
  "dotenvy",
  "etcetera",
@@ -6806,7 +6802,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88b6b78a34ddcb1db4046d462db8f79cee811019d7297b99fca8fac5de26672e"
 dependencies = [
  "atoi",
- "chrono",
  "flume",
  "form_urlencoded",
  "futures-channel",
@@ -7056,7 +7051,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -7751,9 +7746,9 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "unisql"
-version = "0.27.22"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b142d2dad157aed5951e12597ab0acbf82b6d06246665cc78ada56777553467"
+checksum = "3306e5373dfaaadeab07cb87b94121dfaa2fe128a1cf9f75939e07338113cf9e"
 dependencies = [
  "unisql-core",
  "unisql-dialect-mysql",
@@ -7764,9 +7759,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-core"
-version = "0.27.22"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "977292cbb381bafcbeb72285410e0c1b39764b3da59663b342f334d3e5af7fc4"
+checksum = "fdb19bd9d854052d8124159ae2cbad7465780ea933ff19f30a1b13727c94944d"
 dependencies = [
  "serde",
  "serde_json",
@@ -7774,9 +7769,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-dialect-mysql"
-version = "0.27.22"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4a6e4159a6f9b8d61a19fd8fef6c83d1cf10aa151a21443e850726f3fa4bb4f"
+checksum = "5a602e0b6683c01878edd1de97180f8e10d220c1bb6e8d332d2acec75deaa9a3"
 dependencies = [
  "unisql-core",
  "unisql-sqlparser-adapter",
@@ -7784,9 +7779,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-dialect-postgres"
-version = "0.27.22"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abfff7a12e3bcbbd9e870d05540493ba13fc1a8a58aeeff8d7c59460a59d1055"
+checksum = "51cadc22c4be5f97e3deaf4aef429f9f2d7c1a2014fc2a38f1e40bb79e9b4d62"
 dependencies = [
  "unisql-core",
  "unisql-sqlparser-adapter",
@@ -7794,9 +7789,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-dialect-sqlite"
-version = "0.27.22"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3e6f6803a4d533654bdc7027a233d0dde3de0896644e2ad943db9ce613b50ac"
+checksum = "be504dabb54dda3fe36c342699456483d85d350a6924f2c18f49ca2ff37d871d"
 dependencies = [
  "unisql-core",
  "unisql-sqlparser-adapter",
@@ -7804,9 +7799,9 @@ dependencies = [
 
 [[package]]
 name = "unisql-sqlparser-adapter"
-version = "0.27.22"
+version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f86efc6052636f86e0d366e15b5f3f244680beb270395b7e6321903403ca3f7"
+checksum = "dd222d04860ee881f3dcc48093dd85022d373ec058e1edccb3dcee119ffa3e21"
 dependencies = [
  "sqlparser",
  "unisql-core",
@@ -8238,7 +8233,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -8250,7 +8245,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
@@ -8283,13 +8278,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -8298,7 +8299,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -8309,7 +8310,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -8318,7 +8319,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -8345,7 +8346,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -8370,7 +8380,7 @@ version = "0.53.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows_aarch64_gnullvm 0.53.1",
  "windows_aarch64_msvc 0.53.1",
  "windows_i686_gnu 0.53.1",
@@ -8387,7 +8397,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]

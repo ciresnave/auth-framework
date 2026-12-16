@@ -25,7 +25,7 @@ fn manager(storage: Arc<dyn AuthStorage>) -> UserManager {
 fn metadata(user_id: &str) -> Vec<u8> {
     serde_json::json!({
         "user_id": user_id,
-        "created_at": chrono::Utc::now(),
+        "created_at": jiff::Timestamp::now(),
         "expires_at": null,
     })
     .to_string()
@@ -138,8 +138,8 @@ async fn expired_legacy_api_key_is_rejected_and_not_migrated() {
     // says it is over, so validation reaches the helper's expired-row branch.
     let row = serde_json::json!({
         "user_id": "erin",
-        "created_at": chrono::Utc::now() - chrono::Duration::hours(2),
-        "expires_at": chrono::Utc::now() - chrono::Duration::hours(1),
+        "created_at": jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2),
+        "expires_at": jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1),
     })
     .to_string()
     .into_bytes();

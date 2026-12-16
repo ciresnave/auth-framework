@@ -139,7 +139,7 @@ async fn key_rows(storage: &Arc<Faulty>) -> Vec<String> {
     storage.list_kv_keys("api_key_h:").await.unwrap()
 }
 
-fn expires_at(row: &[u8]) -> Option<chrono::DateTime<chrono::Utc>> {
+fn expires_at(row: &[u8]) -> Option<jiff::Timestamp> {
     let value: serde_json::Value = serde_json::from_slice(row).unwrap();
     value["expires_at"]
         .as_str()
@@ -212,7 +212,7 @@ async fn the_new_key_gets_a_fresh_expiry_of_the_same_length() {
         new_expiry > old_expiry,
         "the expiry was copied, not renewed"
     );
-    let remaining = (new_expiry - chrono::Utc::now()).num_seconds();
+    let remaining = new_expiry.duration_since(jiff::Timestamp::now()).as_secs();
     assert!(
         (3590..=3600).contains(&remaining),
         "expected about an hour, got {remaining}s"
@@ -246,7 +246,10 @@ async fn the_expiry_can_be_chosen_at_rotation() {
         .await
         .unwrap()
         .unwrap();
-    let remaining = (expires_at(&row).unwrap() - chrono::Utc::now()).num_seconds();
+    let remaining = expires_at(&row)
+        .unwrap()
+        .duration_since(jiff::Timestamp::now())
+        .as_secs();
     assert!((590..=600).contains(&remaining), "got {remaining}s");
 
     // Choosing no expiry removes it.
@@ -292,8 +295,8 @@ async fn an_expired_key_cannot_be_rotated_and_nothing_is_created() {
     let row = serde_json::json!({
         "user_id": "alice",
         "role": "user",
-        "created_at": chrono::Utc::now() - chrono::Duration::hours(2),
-        "expires_at": chrono::Utc::now() - chrono::Duration::hours(1),
+        "created_at": jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2),
+        "expires_at": jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1),
     });
     storage
         .store_kv("api_key:ak_expired", row.to_string().as_bytes(), None)

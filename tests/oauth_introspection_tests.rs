@@ -95,8 +95,8 @@ async fn test_introspect_oauth2_opaque_token() {
         "username": "testuser",
         "client_id": "client_123",
         "scope": "read write",
-        "issued_at": chrono::Utc::now().to_rfc3339(),
-        "expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        "issued_at": jiff::Timestamp::now().to_string(),
+        "expires_at": (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1)).to_string(),
     });
 
     auth.storage()
@@ -130,8 +130,8 @@ async fn test_introspect_expired_oauth2_token() {
         "username": "expireduser",
         "client_id": "client_456",
         "scope": "read",
-        "issued_at": (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339(),
-        "expires_at": (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339(), // Expired
+        "issued_at": (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2)).to_string(),
+        "expires_at": (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1)).to_string(), // Expired
     });
 
     auth.storage()
@@ -149,9 +149,9 @@ async fn test_introspect_expired_oauth2_token() {
 
     // Check if expired
     let expires_at_str = retrieved["expires_at"].as_str().unwrap();
-    let expires_at = chrono::DateTime::parse_from_rfc3339(expires_at_str).unwrap();
+    let expires_at: jiff::Timestamp = expires_at_str.parse().unwrap();
     assert!(
-        expires_at.timestamp() < jiff::Timestamp::now().as_second(),
+        expires_at.as_second() < jiff::Timestamp::now().as_second(),
         "Token should be expired"
     );
 }
@@ -223,8 +223,8 @@ async fn test_introspection_endpoint_integration() {
         "user_id": "user_2",
         "client_id": "test_client",
         "scope": "profile email",
-        "issued_at": chrono::Utc::now().to_rfc3339(),
-        "expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        "issued_at": jiff::Timestamp::now().to_string(),
+        "expires_at": (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1)).to_string(),
     });
 
     auth.storage()

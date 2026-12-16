@@ -27,8 +27,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "AUTH_FRAMEWORK_DEBUG_SECRET must be set (at least 32 characters)")?;
     let auth_config = AuthConfig::new()
         .secret(dev_secret)
-        .token_lifetime(chrono::Duration::hours(1).to_std().unwrap())
-        .refresh_token_lifetime(chrono::Duration::days(7).to_std().unwrap());
+        .token_lifetime(std::time::Duration::from_secs(60 * 60))
+        .refresh_token_lifetime(std::time::Duration::from_secs(7 * 24 * 60 * 60));
 
     println!("🔐 Creating AuthFramework...");
     let mut auth_framework_mut = AuthFramework::new(auth_config);

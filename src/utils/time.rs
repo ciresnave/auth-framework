@@ -108,10 +108,11 @@ mod tests {
             "2026-01-02T03:04:05.000100Z",
             "2026-01-02T03:04:05.123456789Z",
         ] {
-            let chrono: chrono::DateTime<chrono::Utc> = text.parse().unwrap();
+            // chrono wrote fractions in groups of 3, 6 or 9 digits and nothing for whole seconds,
+            // which is what each sample above is.
             assert_eq!(
                 serde_json::to_string(&Saved(text.parse().unwrap())).unwrap(),
-                serde_json::to_string(&chrono).unwrap(),
+                format!("\"{text}\""),
             );
         }
     }

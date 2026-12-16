@@ -121,7 +121,7 @@ fn manager(storage: &Arc<Gated>) -> Arc<UserManager> {
 fn metadata(user_id: &str) -> Vec<u8> {
     serde_json::json!({
         "user_id": user_id,
-        "created_at": chrono::Utc::now(),
+        "created_at": jiff::Timestamp::now(),
         "expires_at": null,
     })
     .to_string()

@@ -206,8 +206,8 @@ mod fixture {
         tlv(0x03, &v)
     }
     fn gtime(secs: u64) -> Vec<u8> {
-        let t = chrono::DateTime::from_timestamp(secs as i64, 0).unwrap();
-        tlv(0x18, t.format("%Y%m%d%H%M%SZ").to_string().as_bytes())
+        let t = jiff::Timestamp::from_second(secs as i64).unwrap();
+        tlv(0x18, t.strftime("%Y%m%d%H%M%SZ").to_string().as_bytes())
     }
     fn principal(name_type: u64, parts: &[&str]) -> Vec<u8> {
         let names: Vec<Vec<u8>> = parts.iter().map(|p| gstr(p)).collect();

@@ -41,12 +41,12 @@ impl Signer {
     /// A SAML 2.0 assertion for `name_id`, issued now, signed with this key, carrying this key's
     /// certificate in its own `KeyInfo` (as most IdPs' assertions do).
     fn assertion(&self, name_id: &str) -> String {
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let template = format!(
             r##"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="{issued}"><saml:Issuer>{IDP}</saml:Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"/><ds:Reference URI="#_a1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue></ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue></ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>{cert}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature><saml:Subject><saml:NameID>{name_id}</saml:NameID></saml:Subject><saml:Conditions NotBefore="{before}" NotOnOrAfter="{after}"/></saml:Assertion>"##,
-            issued = now.format("%Y-%m-%dT%H:%M:%SZ"),
-            before = (now - chrono::Duration::minutes(1)).format("%Y-%m-%dT%H:%M:%SZ"),
-            after = (now + chrono::Duration::minutes(4)).format("%Y-%m-%dT%H:%M:%SZ"),
+            issued = now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            before = (now - jiff::SignedDuration::from_mins(1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            after = (now + jiff::SignedDuration::from_mins(4)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             cert = B64.encode(&self.cert_der),
         );
         let key = KeyData::from_pkcs8_der(
