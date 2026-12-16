@@ -16,6 +16,92 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A minimal in-process client: sends one request through the router with `tower::ServiceExt::oneshot`.
+/// Replaces `axum-test`, which pulls in `expect-json` and so `chrono` (ROADMAP CH3d).
+struct TestClient {
+    app: axum::Router,
+}
+
+struct TestRequest {
+    app: axum::Router,
+    method: axum::http::Method,
+    uri: String,
+    body: Option<Vec<u8>>,
+}
+
+struct TestResponse {
+    status: StatusCode,
+    body: Vec<u8>,
+}
+
+impl TestClient {
+    fn new(app: axum::Router) -> Self {
+        Self { app }
+    }
+
+    fn request(&self, method: axum::http::Method, uri: &str) -> TestRequest {
+        TestRequest {
+            app: self.app.clone(),
+            method,
+            uri: uri.to_string(),
+            body: None,
+        }
+    }
+
+    fn get(&self, uri: &str) -> TestRequest {
+        self.request(axum::http::Method::GET, uri)
+    }
+
+    fn post(&self, uri: &str) -> TestRequest {
+        self.request(axum::http::Method::POST, uri)
+    }
+}
+
+impl TestRequest {
+    fn json<T: serde::Serialize>(mut self, value: &T) -> Self {
+        self.body = Some(serde_json::to_vec(value).unwrap());
+        self
+    }
+}
+
+impl std::future::IntoFuture for TestRequest {
+    type Output = TestResponse;
+    type IntoFuture = std::pin::Pin<Box<dyn std::future::Future<Output = TestResponse> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            use tower::ServiceExt;
+            let mut builder = axum::http::Request::builder()
+                .method(self.method)
+                .uri(self.uri);
+            let body = match self.body {
+                Some(bytes) => {
+                    builder = builder.header("content-type", "application/json");
+                    axum::body::Body::from(bytes)
+                }
+                None => axum::body::Body::empty(),
+            };
+            let response = self.app.oneshot(builder.body(body).unwrap()).await.unwrap();
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec();
+            TestResponse { status, body }
+        })
+    }
+}
+
+impl TestResponse {
+    fn status_code(&self) -> StatusCode {
+        self.status
+    }
+
+    fn json<T: serde::de::DeserializeOwned>(&self) -> T {
+        serde_json::from_slice(&self.body).unwrap()
+    }
+}
+
 /// Helper to create test API server
 async fn create_test_server() -> ApiServer {
     let _storage = Arc::new(InMemoryStorage::new());
@@ -57,7 +143,7 @@ async fn test_login_requires_username() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/login")
@@ -83,7 +169,7 @@ async fn test_login_requires_password() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/login")
@@ -101,7 +187,7 @@ async fn test_login_with_invalid_credentials() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/login")
@@ -132,7 +218,7 @@ async fn test_successful_login_flow() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     // First register a user
     let username = format!("testuser_{}", uuid::Uuid::new_v4());
@@ -176,7 +262,7 @@ async fn test_refresh_token_requires_token() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/refresh")
@@ -193,7 +279,7 @@ async fn test_refresh_token_rejects_invalid_token() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/refresh")
@@ -210,7 +296,7 @@ async fn test_refresh_token_rejects_access_token() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     // Register and login to get tokens
     let username = format!("testuser_{}", uuid::Uuid::new_v4());
@@ -259,7 +345,7 @@ async fn test_refresh_token_success() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     // Register and login
     let username = format!("testuser_{}", uuid::Uuid::new_v4());
@@ -309,7 +395,7 @@ async fn test_registration_requires_username() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/register")
@@ -328,7 +414,7 @@ async fn test_registration_requires_password() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/register")
@@ -347,7 +433,7 @@ async fn test_registration_requires_email() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/register")
@@ -366,7 +452,7 @@ async fn test_registration_rejects_weak_password() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/auth/register")
@@ -391,7 +477,7 @@ async fn test_registration_rejects_weak_password() {
 async fn test_registration_rejects_duplicate_username() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
     let first_password = unique_registration_password();
     let second_password = unique_registration_password();
 
@@ -422,7 +508,7 @@ async fn test_registration_rejects_duplicate_username() {
 async fn test_registration_rejects_duplicate_email() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
     let first_password = unique_registration_password();
     let second_password = unique_registration_password();
 
@@ -454,7 +540,7 @@ async fn test_registration_rejects_invalid_email() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
     let password = unique_registration_password();
 
     let response = client
@@ -482,7 +568,7 @@ async fn test_registration_success() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let username = format!("testuser_{}", uuid::Uuid::new_v4());
     let password = unique_registration_password();
@@ -512,7 +598,7 @@ async fn test_api_key_creation_requires_auth() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/api-keys")
@@ -530,7 +616,7 @@ async fn test_oauth2_authorize_invalid_response_type() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .get("/api/v1/oauth/authorize?response_type=token&client_id=test&redirect_uri=http://localhost")
@@ -544,7 +630,7 @@ async fn test_oauth2_authorize_requires_client_id() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .get("/api/v1/oauth/authorize?response_type=code&redirect_uri=http://localhost")
@@ -558,7 +644,7 @@ async fn test_oauth2_authorize_requires_redirect_uri() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .get("/api/v1/oauth/authorize?response_type=code&client_id=test")
@@ -572,7 +658,7 @@ async fn test_oauth2_token_exchange_invalid_grant_type() {
     let server = create_test_server().await;
     let app = server.build_router().await.unwrap();
 
-    let client = axum_test::TestServer::new(app);
+    let client = TestClient::new(app);
 
     let response = client
         .post("/api/v1/oauth/token")

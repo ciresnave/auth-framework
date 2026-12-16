@@ -234,7 +234,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn count_active_sessions(&self) -> Result<u64> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let row = sqlx::query("SELECT COUNT(*) as cnt FROM sessions WHERE expires_at > ?")
             .bind(now)
             .fetch_one(&self.pool)
@@ -245,7 +245,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn store_kv(&self, key: &str, value: &[u8], ttl: Option<Duration>) -> Result<()> {
-        let expires_at = ttl.map(|d| chrono::Utc::now().timestamp() + d.as_secs() as i64);
+        let expires_at = ttl.map(|d| jiff::Timestamp::now().as_second() + d.as_secs() as i64);
         sqlx::query(
             "INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, ?) \
              ON CONFLICT(key) DO UPDATE SET value=excluded.value, expires_at=excluded.expires_at",
@@ -265,7 +265,7 @@ impl AuthStorage for SqliteStorage {
         value: &[u8],
         ttl: Option<Duration>,
     ) -> Result<bool> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let expires_at = ttl.map(|d| now + d.as_secs() as i64);
         // One statement: insert, or take over an EXPIRED row; a live row is left alone.
         let result = sqlx::query(
@@ -284,7 +284,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn get_kv(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let row = sqlx::query("SELECT value, expires_at FROM kv_store WHERE key = ?")
             .bind(key)
             .fetch_optional(&self.pool)
@@ -306,7 +306,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn get_kv_ttl(&self, key: &str) -> Result<Option<Duration>> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let row = sqlx::query("SELECT expires_at FROM kv_store WHERE key = ?")
             .bind(key)
             .fetch_optional(&self.pool)
@@ -338,7 +338,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn list_kv_keys(&self, prefix: &str) -> Result<Vec<String>> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         // `%`, `_` and `\` in the caller's prefix are literals, not LIKE wildcards.
         let mut pattern = String::with_capacity(prefix.len() + 1);
         for c in prefix.chars() {
@@ -361,7 +361,7 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn cleanup_expired(&self) -> Result<()> {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         sqlx::query("DELETE FROM kv_store WHERE expires_at IS NOT NULL AND expires_at < ?")
             .bind(now)
             .execute(&self.pool)
@@ -620,7 +620,7 @@ mod tests {
     async fn test_kv_with_ttl_expired() {
         let storage = create_test_storage().await;
         // Insert with an expires_at in the past
-        let past = chrono::Utc::now().timestamp() - 10;
+        let past = jiff::Timestamp::now().as_second() - 10;
         sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)")
             .bind("key1")
             .bind(b"value1".as_slice())
@@ -638,7 +638,7 @@ mod tests {
     async fn test_cleanup_expired() {
         let storage = create_test_storage().await;
         // Insert with an expires_at in the past
-        let past = chrono::Utc::now().timestamp() - 10;
+        let past = jiff::Timestamp::now().as_second() - 10;
         sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)")
             .bind("expired_key")
             .bind(b"val".as_slice())
