@@ -1,1 +1,3 @@
 `auth-storage-sqlite` no longer depends on `chrono`: expiry times for stored keys, tokens and sessions are read from `jiff::Timestamp::now()` (CH3c). Stored values are unchanged (whole seconds since the Unix epoch), so no migration is needed. Checked by the crate's 16 unit tests, including `test_kv_with_ttl_expired` and `test_cleanup_expired`.
+
+The `axum-test` dev-dependency is gone (CH3d): `tests/security_validation_comprehensive.rs` now sends requests through the router with `tower`'s `oneshot`, and the lock file no longer holds `expect-json` or the 200 lines of crates only it needed. The file's 21 tests pass unchanged.
