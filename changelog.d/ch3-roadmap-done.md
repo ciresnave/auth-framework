@@ -1,0 +1,1 @@
+ROADMAP rows CH3b to CH3f are marked done (#561 to #566) and the `docs/ROADMAP.md` chrono advisory row now says the dependency is gone from the active graph and the `deny.toml` ignore is removed. Documentation only; no code or dependency changes.
