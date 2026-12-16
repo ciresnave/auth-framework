@@ -2,7 +2,7 @@
 //! Delegation, ABAC, Resource Mapping, and Backup Code Management
 //! Core data models and traits for advanced authorization features
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -21,12 +21,12 @@ pub struct Delegation {
     pub delegatee: String, // user or role id
     pub delegation_type: DelegationType,
     pub scopes: Vec<String>,
-    pub start_time: Option<DateTime<Utc>>,
-    pub end_time: Option<DateTime<Utc>>,
+    pub start_time: Option<Timestamp>,
+    pub end_time: Option<Timestamp>,
     pub explicit: bool,
     pub revoked: bool,
-    pub created_at: DateTime<Utc>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
     pub audit_log: Vec<String>, // log entries
 }
 
@@ -39,8 +39,8 @@ pub struct AbacPolicy {
     pub attributes: HashMap<String, String>, // attribute bindings
     pub enabled: bool,
     pub dynamic: bool, // true if stored in DB
-    pub created_at: DateTime<Utc>,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Option<Timestamp>,
 }
 
 // Resource mapping
@@ -51,7 +51,7 @@ pub struct ManagedResource {
     pub uri: String,
     pub attributes: HashMap<String, String>,
     pub registered_by: String,
-    pub registered_at: DateTime<Utc>,
+    pub registered_at: Timestamp,
     pub permissions: Vec<String>, // fine/coarse-grained
 }
 
@@ -71,8 +71,8 @@ pub struct UserBackupCodes {
     pub user_id: String,
     pub codes: Vec<String>,
     pub used_codes: Vec<String>,
-    pub generated_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
+    pub expires_at: Timestamp,
     pub config: BackupCodeConfig,
 }
 

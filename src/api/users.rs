@@ -238,7 +238,7 @@ pub async fn update_profile(
                     if let Some(ref n) = name {
                         user_json["name"] = serde_json::json!(n);
                     }
-                    user_json["updated_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+                    user_json["updated_at"] = serde_json::json!(jiff::Timestamp::now().to_string());
 
                     if let Ok(serialized) = serde_json::to_vec(&user_json) {
                         let _ = storage.store_kv(&user_key, &serialized, None).await;

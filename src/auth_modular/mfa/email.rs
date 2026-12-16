@@ -347,9 +347,9 @@ impl EmailManager {
 
             let host = format!("email.{}.amazonaws.com", region);
             let url = format!("https://{}/v2/email/outbound-emails", host);
-            let now = chrono::Utc::now();
-            let date_stamp = now.format("%Y%m%d").to_string();
-            let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+            let now = jiff::Timestamp::now();
+            let date_stamp = now.strftime("%Y%m%d").to_string();
+            let amz_date = now.strftime("%Y%m%dT%H%M%SZ").to_string();
 
             let payload = serde_json::json!({
                 "Content": {

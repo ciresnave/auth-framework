@@ -169,13 +169,13 @@ impl SecureMfaService {
         let code_hash = self.hash_code(secure_code.as_str(), &salt)?;
 
         // Create challenge using the canonical methods::MfaChallenge type
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let challenge = MfaChallenge {
             id: challenge_id.clone(),
             user_id: user_id.to_string(),
             mfa_type,
             created_at: now,
-            expires_at: now + chrono::Duration::seconds(300), // 5 minutes
+            expires_at: now + jiff::SignedDuration::from_secs(300), // 5 minutes
             attempts: 0,
             max_attempts: 3,
             code_hash: Some(code_hash),
@@ -237,7 +237,7 @@ impl SecureMfaService {
         self.check_rate_limit(&challenge.user_id)?;
 
         // Check if challenge is expired
-        if chrono::Utc::now() > challenge.expires_at {
+        if jiff::Timestamp::now() > challenge.expires_at {
             // Clean up expired challenge
             self.cleanup_challenge(challenge_id).await?;
             // Still perform dummy hash to keep constant timing

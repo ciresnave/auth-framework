@@ -472,7 +472,7 @@ pub struct AuthRequest {
     pub metadata: CredentialMetadata,
 
     /// Timestamp of the request
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
 }
 
 impl AuthRequest {
@@ -481,7 +481,7 @@ impl AuthRequest {
         Self {
             credential,
             metadata: CredentialMetadata::default(),
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
         }
     }
 
@@ -490,7 +490,7 @@ impl AuthRequest {
         Self {
             credential,
             metadata,
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
         }
     }
 

@@ -549,7 +549,7 @@ impl AuthorizationManager {
         let policy_data = serde_json::json!({
             "name": name,
             "description": description,
-            "created_at": chrono::Utc::now(),
+            "created_at": jiff::Timestamp::now().to_string(),
             "rules": [],
             "active": true
         });
@@ -663,11 +663,9 @@ impl AuthorizationManager {
         if permission_granted {
             // Time-based access control.
             if let Some(time_restriction) = context.get("time_restriction") {
-                let current_hour = chrono::Utc::now()
-                    .format("%H")
-                    .to_string()
-                    .parse::<u32>()
-                    .unwrap_or(0);
+                let current_hour = jiff::tz::TimeZone::UTC
+                    .to_datetime(jiff::Timestamp::now())
+                    .hour() as u32;
                 if time_restriction == "business_hours" && !(9..=17).contains(&current_hour) {
                     permission_granted = false;
                     debug!("Access denied: outside business hours");
@@ -719,7 +717,7 @@ impl AuthorizationManager {
         }
         let resource_data = serde_json::json!({
             "name": resource,
-            "created_at": chrono::Utc::now(),
+            "created_at": jiff::Timestamp::now().to_string(),
             "active": true
         });
         let key = format!("resource:{}", resource);
@@ -780,7 +778,7 @@ impl AuthorizationManager {
             "delegatee_id": delegatee_id,
             "action": action,
             "resource": resource,
-            "created_at": chrono::Utc::now(),
+            "created_at": jiff::Timestamp::now().to_string(),
             "expires_at": expires_secs
         });
         let key = format!("delegation:{}", delegation_id);

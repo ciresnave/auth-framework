@@ -356,8 +356,8 @@ pub async fn authorize(
         "code_challenge_method": params.code_challenge_method,
         "user_id": user_id,
         "resource": params.resource,
-        "created_at": chrono::Utc::now().to_rfc3339(),
-        "expires_at": (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339(),
+        "created_at": jiff::Timestamp::now().to_string(),
+        "expires_at": jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_mins(10)).expect("10 minutes after now is in range").to_string(),
         "used": false,
     });
 
@@ -1483,7 +1483,7 @@ pub async fn revoke(
     let revoked_token_key = format!("oauth2_revoked_token:{}", req.token);
     let revoked_data = serde_json::json!({
         "token": req.token,
-        "revoked_at": chrono::Utc::now().to_rfc3339(),
+        "revoked_at": jiff::Timestamp::now().to_string(),
         "token_type_hint": req.token_type_hint
     });
 

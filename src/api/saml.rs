@@ -281,7 +281,7 @@ pub async fn initiate_saml_sso(
 
     // Generate SAML AuthnRequest
     let request_id = format!("saml_{}", uuid::Uuid::new_v4());
-    let issue_instant = chrono::Utc::now().to_rfc3339();
+    let issue_instant = jiff::Timestamp::now().to_string();
 
     let saml_request = format!(
         r#"<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
@@ -328,7 +328,7 @@ pub async fn initiate_saml_sso(
         "request_id": request_id,
         "idp_entity_id": request.idp_entity_id,
         "relay_state": request.relay_state,
-        "issued_at": chrono::Utc::now().to_rfc3339(),
+        "issued_at": jiff::Timestamp::now().to_string(),
     })
     .to_string();
     if let Err(e) = state
@@ -567,7 +567,7 @@ pub async fn initiate_saml_slo(
     };
 
     let logout_id = format!("logout_{}", uuid::Uuid::new_v4());
-    let issue_instant = chrono::Utc::now().to_rfc3339();
+    let issue_instant = jiff::Timestamp::now().to_string();
 
     // Build SAML LogoutRequest
     let saml_logout_request = format!(
@@ -737,10 +737,16 @@ pub async fn create_saml_assertion(
     // verification will reject the assertion.
     let assertion_id = uuid::Uuid::new_v4();
     let response_id = uuid::Uuid::new_v4();
-    let now = chrono::Utc::now();
-    let not_before = (now - chrono::Duration::minutes(1)).to_rfc3339();
-    let not_after = (now + chrono::Duration::hours(1)).to_rfc3339();
-    let now_str = now.to_rfc3339();
+    let now = jiff::Timestamp::now();
+    let not_before = now
+        .checked_sub(jiff::SignedDuration::from_mins(1))
+        .unwrap_or(now)
+        .to_string();
+    let not_after = now
+        .checked_add(jiff::SignedDuration::from_hours(1))
+        .unwrap_or(now)
+        .to_string();
+    let now_str = now.to_string();
     // Issuer is our own entity (acting as IdP), not the SP
     let issuer = xml_escape(&sp_config.entity_id);
     let audience_escaped = xml_escape(audience);
@@ -1201,23 +1207,23 @@ fn validate_saml_conditions(saml_xml: &str, sp_entity_id: &str) -> Result<(), St
     }
 
     // 60-second clock skew allowance per SAML implementation best practice.
-    let skew = chrono::Duration::seconds(60);
-    let now = chrono::Utc::now();
+    let skew = jiff::SignedDuration::from_secs(60);
+    let now = jiff::Timestamp::now();
 
     if let Some(nb) = not_before {
-        let ts = chrono::DateTime::parse_from_rfc3339(&nb)
-            .or_else(|_| chrono::DateTime::parse_from_str(&nb, "%Y-%m-%dT%H:%M:%S%.fZ"))
+        let ts: jiff::Timestamp = nb
+            .parse()
             .map_err(|e| format!("Invalid NotBefore timestamp '{}': {}", nb, e))?;
-        if now < ts.with_timezone(&chrono::Utc) - skew {
+        if now < ts.checked_sub(skew).unwrap_or(ts) {
             return Err(format!("Assertion is not yet valid (NotBefore: {})", nb));
         }
     }
 
     if let Some(noa) = not_on_or_after {
-        let ts = chrono::DateTime::parse_from_rfc3339(&noa)
-            .or_else(|_| chrono::DateTime::parse_from_str(&noa, "%Y-%m-%dT%H:%M:%S%.fZ"))
+        let ts: jiff::Timestamp = noa
+            .parse()
             .map_err(|e| format!("Invalid NotOnOrAfter timestamp '{}': {}", noa, e))?;
-        if now >= ts.with_timezone(&chrono::Utc) + skew {
+        if now >= ts.checked_add(skew).unwrap_or(jiff::Timestamp::MAX) {
             return Err(format!("Assertion has expired (NotOnOrAfter: {})", noa));
         }
     }
@@ -1305,7 +1311,7 @@ mod tests {
     use super::*;
     #[cfg(feature = "saml")]
     use crate::methods::saml::dsig::key_from_x509_der;
-    use chrono::{Duration, Utc};
+    use jiff::{SignedDuration as Duration, Timestamp};
 
     /// Regression/coverage test for the bergshamra 0.9.2 bump's rewrite of
     /// `key_from_x509_der`: a real X.509 certificate (ECDSA P-256, the same
@@ -1415,20 +1421,18 @@ mod tests {
     #[test]
     fn test_validate_conditions_time() {
         // validate_saml_conditions looks for <Conditions> inside an <Assertion> element.
-        let now = Utc::now();
-        let past = now - Duration::minutes(10);
-        let future = now + Duration::minutes(10);
+        let now = Timestamp::now();
+        let past = now - Duration::from_mins(10);
+        let future = now + Duration::from_mins(10);
         let xml = format!(
             r#"<saml:Assertion><saml:Conditions NotBefore="{}" NotOnOrAfter="{}"><saml:AudienceRestriction><saml:Audience>test-aud</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion>"#,
-            past.to_rfc3339(),
-            future.to_rfc3339()
+            past, future
         );
         assert!(validate_saml_conditions(&xml, "test-aud").is_ok());
 
         let wrong_aud = format!(
             r#"<saml:Assertion><saml:Conditions NotBefore="{}" NotOnOrAfter="{}"><saml:AudienceRestriction><saml:Audience>wrong-aud</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion>"#,
-            past.to_rfc3339(),
-            future.to_rfc3339()
+            past, future
         );
         assert!(validate_saml_conditions(&wrong_aud, "test-aud").is_err());
     }
