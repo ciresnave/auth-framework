@@ -1649,6 +1649,16 @@ impl TokenManager {
         Ok(serde_json::json!({ "keys": keys }))
     }
 
+    /// The `Cache-Control` value to serve [`Self::export_jwks`] with, so a cache never outlives the
+    /// window in which the key it holds still verifies. With a key ring it is half the ring's overlap
+    /// (see [`KeyRing::jwks_cache_control`]); without one, half the previous-key grace.
+    pub fn jwks_cache_control(&self) -> String {
+        match &self.keyring {
+            Some(ring) => ring.jwks_cache_control(),
+            None => crate::keys::JwkSet::cache_control(self.previous_key_grace.as_secs()),
+        }
+    }
+
     /// Create a new token manager with HMAC key.
     pub fn new_hmac(secret: &[u8], issuer: impl Into<String>, audience: impl Into<String>) -> Self {
         Self {

@@ -13,7 +13,7 @@ pub use crate::oauth2_server::{
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -1773,18 +1773,33 @@ pub async fn openid_configuration(State(state): State<ApiState>) -> impl IntoRes
 
 /// JSON Web Key Set (JWKS) endpoint ([RFC 7517](https://datatracker.ietf.org/doc/html/rfc7517)).
 ///
-/// Returns the public keys used to verify tokens. Currently returns an
-/// empty key set because HS256 (symmetric) signing is used; clients
-/// should use the introspection endpoint for token validation.
+/// Returns the public keys used to verify tokens: the key ring's live asymmetric keys, or the configured
+/// RSA keys; an HMAC-only deployment publishes an empty set and its clients should use the introspection
+/// endpoint. The `Cache-Control` header matches the key overlap window.
 ///
 /// # Example
 /// ```rust,ignore
 /// // GET /.well-known/jwks.json
-/// let (status, Json(jwks)) = jwks(State(state)).await;
-/// assert!(jwks["keys"].as_array().unwrap().is_empty());
+/// let response = jwks(State(state)).await.into_response();
+/// assert!(response.headers().contains_key("cache-control"));
 /// ```
-pub async fn jwks(State(_state): State<ApiState>) -> impl IntoResponse {
-    (StatusCode::OK, Json(serde_json::json!({ "keys": [] })))
+pub async fn jwks(State(state): State<ApiState>) -> impl IntoResponse {
+    let manager = state.auth_framework.token_manager();
+    match manager.export_jwks() {
+        // The cache lifetime follows the key overlap, so a verifier refetches before a retired key is
+        // destroyed (RFC 7517 gives no cache rules; HTTP caching applies).
+        Ok(set) => (
+            StatusCode::OK,
+            [(header::CACHE_CONTROL, manager.jwks_cache_control())],
+            Json(set),
+        ),
+        // A stale key ring may still advertise a revoked key: publish nothing, and let no cache keep that.
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CACHE_CONTROL, "no-store".to_owned())],
+            Json(serde_json::json!({ "error": "jwks_unavailable" })),
+        ),
+    }
 }
 
 // ---------------------------------------------------------------------------

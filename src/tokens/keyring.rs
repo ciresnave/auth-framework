@@ -16,6 +16,7 @@ use crate::keys::{
     unix_now,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -149,6 +150,8 @@ struct Snapshot {
 pub struct KeyRing {
     inner: Arc<RwLock<Snapshot>>,
     max_staleness: Duration,
+    /// The key overlap in seconds, 0 while unknown; shared by clones so the maintenance task can set it.
+    overlap_secs: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for KeyRing {
@@ -166,6 +169,7 @@ impl KeyRing {
         let ring = Self {
             inner: Arc::new(RwLock::new(Snapshot::default())),
             max_staleness: DEFAULT_MAX_STALENESS,
+            overlap_secs: Arc::new(AtomicU64::new(0)),
         };
         ring.refresh(store).await?;
         Ok(ring)
@@ -176,6 +180,21 @@ impl KeyRing {
     pub fn with_max_staleness(mut self, max: Duration) -> Self {
         self.max_staleness = max;
         self
+    }
+
+    /// Tell the ring the overlap its keys are retired with (the `overlap` of [`MaintenancePolicy`]), so
+    /// [`Self::jwks_cache_control`] can match it. [`Self::spawn_maintenance`] sets it from its policy.
+    pub fn with_overlap(self, overlap: Duration) -> Self {
+        self.overlap_secs
+            .store(overlap.as_secs(), Ordering::Relaxed);
+        self
+    }
+
+    /// The `Cache-Control` value to serve [`Self::public_jwks`] with: half the key overlap, capped at an
+    /// hour (see [`crate::keys::JwkSet::cache_control`]). While the overlap is unknown it is `no-cache`,
+    /// which is always safe.
+    pub fn jwks_cache_control(&self) -> String {
+        crate::keys::JwkSet::cache_control(self.overlap_secs.load(Ordering::Relaxed))
     }
 
     /// Revoke `kid` in the store and refresh this ring, so the key stops verifying here at
@@ -329,6 +348,8 @@ impl KeyRing {
         every: Duration,
         policy: MaintenancePolicy,
     ) -> tokio::task::JoinHandle<()> {
+        self.overlap_secs
+            .store(policy.overlap.as_secs(), Ordering::Relaxed);
         let ring = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(every);
@@ -503,6 +524,25 @@ mod tests {
         )
         .unwrap();
         assert!(m.validate_jwt_token(&forged).is_err());
+    }
+
+    /// KM6: the published set is cached for half the key overlap, and for none while the overlap is unknown.
+    #[tokio::test]
+    async fn the_jwks_cache_lifetime_follows_the_key_overlap() {
+        let s = store_with("k1").await;
+        let ring = KeyRing::load(&s).await.unwrap();
+        assert_eq!(ring.jwks_cache_control(), "no-cache");
+        let ring = ring.with_overlap(Duration::from_secs(600));
+        assert_eq!(ring.jwks_cache_control(), "public, max-age=300");
+        // A clone shares the setting, as the maintenance task's clone does.
+        let m = TokenManager::new_hmac(b"x-configured-secret-0000000000000", "iss", "aud")
+            .with_keyring(ring.clone());
+        assert_eq!(m.jwks_cache_control(), "public, max-age=300");
+        // Control: a manager without a ring answers from its previous-key grace, not the ring's.
+        let bare = TokenManager::new_hmac(b"x-configured-secret-0000000000000", "iss", "aud");
+        assert_ne!(bare.jwks_cache_control(), "");
+        let long = ring.with_overlap(Duration::from_secs(86_400));
+        assert_eq!(long.jwks_cache_control(), "public, max-age=3600");
     }
 
     #[tokio::test]
