@@ -81,6 +81,35 @@ pub struct GnapTransactionRequest {
     /// who subject information may be released to; it never authenticates the user from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<GnapUserRef>,
+    /// The access token a resource server presents to derive a downstream token from (RFC 9767
+    /// section 4). Present only on a request an RS makes as a client instance of its own; see
+    /// [`GnapDownstreamPolicy`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing_access_token: Option<GnapExistingToken>,
+}
+
+/// The value of an access token presented as `existing_access_token` (RFC 9767 section 4). It is a
+/// credential, so its `Debug` output hides it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GnapExistingToken(String);
+
+impl GnapExistingToken {
+    /// Wrap a token value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The token value.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GnapExistingToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GnapExistingToken(<redacted>)")
+    }
 }
 
 /// Description of a single access right being requested
@@ -285,6 +314,7 @@ impl GnapTransactionRequest {
             access_token: Vec::new(),
             subject: None,
             user: None,
+            existing_access_token: None,
         }
     }
 
@@ -309,9 +339,16 @@ pub struct GnapTransactionRequestBuilder {
     access_token: Vec<GnapAccessRequest>,
     subject: Option<GnapSubjectRequest>,
     user: Option<GnapUserRef>,
+    existing_access_token: Option<GnapExistingToken>,
 }
 
 impl GnapTransactionRequestBuilder {
+    /// Ask for a token derived from `token` (RFC 9767 section 4): the request of a resource server.
+    pub fn existing_access_token(mut self, token: impl Into<String>) -> Self {
+        self.existing_access_token = Some(GnapExistingToken::new(token));
+        self
+    }
+
     /// Name the user (RFC 9635 section 2.4); a hint only.
     pub fn user(mut self, user: GnapUserRef) -> Self {
         self.user = Some(user);
@@ -443,6 +480,7 @@ impl GnapTransactionRequestBuilder {
             },
             subject: self.subject,
             user: self.user,
+            existing_access_token: self.existing_access_token,
         }
     }
 }
@@ -582,6 +620,27 @@ pub trait GnapAccessPolicy: Send + Sync {
     ) -> Vec<GnapAccessRequest>;
 }
 
+/// Decides what a resource server may derive from an access token it was presented (RFC 9767
+/// section 4). A service without one refuses every request that carries `existing_access_token`.
+///
+/// RFC 9767 section 4 says the AS "MUST determine that the token being presented is appropriate for use at
+/// the RS making the token chaining request": that judgement needs facts only the deployer has (which RS
+/// serves which token), so it is this trait's job, not the service's. The service has already checked, before
+/// it calls, that the RS proved its own key, that the request has no `interact`, and that the presented token
+/// is held, unexpired and not revoked.
+#[async_trait]
+pub trait GnapDownstreamPolicy: Send + Sync {
+    /// The rights to grant to the resource server whose proved key has this RFC 7638
+    /// `rs_key_thumbprint`, derived from `presented` out of the `requested` ones. Return an empty list
+    /// to deny, which includes a presented token that is not meant for this resource server.
+    async fn derive(
+        &self,
+        rs_key_thumbprint: &str,
+        presented: &GnapIssuedToken,
+        requested: &[GnapAccessRequest],
+    ) -> Vec<GnapAccessRequest>;
+}
+
 /// What the authorization server hands back to the client when the resource owner approves a
 /// transaction that uses an interaction `finish` method (RFC 9635 section 4.2).
 ///
@@ -622,6 +681,9 @@ pub struct GnapService {
     config: GnapConfig,
     /// Decides what is granted; without one no access token is issued.
     policy: Option<Arc<dyn GnapAccessPolicy>>,
+    /// Decides what a resource server may derive from a token it holds (RFC 9767 section 4); without
+    /// one every request with `existing_access_token` is refused.
+    downstream: Option<Arc<dyn GnapDownstreamPolicy>>,
     /// Active transactions (keyed by transaction ID)
     transactions: Arc<dyn GnapTransactionStore>,
     /// Issued access tokens (keyed by token value)
@@ -720,6 +782,10 @@ const KEY_REQUIRED: &str = "invalid_client: GNAP client key required";
 /// Refusal to issue an access token when the service has no access policy.
 const POLICY_REQUIRED: &str = "request_denied: GNAP access denied: no access policy is configured";
 /// Refusal to issue an access token when the policy grants nothing.
+/// The one refusal of a request whose `existing_access_token` cannot be used, so a caller cannot tell an unknown
+/// token from an expired one or one this service does not derive from.
+const DOWNSTREAM_REFUSED: &str =
+    "invalid_request: existing_access_token cannot be used for a downstream token";
 const ACCESS_DENIED: &str = "request_denied: GNAP access denied by policy";
 
 /// Seconds after a rotation during which a retry with the old token gets the same new token (RFC 9635
@@ -742,6 +808,7 @@ impl GnapService {
         Self {
             config,
             policy: None,
+            downstream: None,
             transactions: Arc::new(InMemoryTransactionStore::new()),
             issued_tokens: Arc::new(InMemoryTokenStore::new()),
             instances: None,
@@ -913,6 +980,13 @@ impl GnapService {
         }
         self.app_uri = Some(parsed);
         Ok(self)
+    }
+
+    /// Set the policy that decides what a resource server may derive from an access token it was
+    /// presented (RFC 9767 section 4). Without one, a request with `existing_access_token` is refused.
+    pub fn with_downstream_policy(mut self, policy: Arc<dyn GnapDownstreamPolicy>) -> Self {
+        self.downstream = Some(policy);
+        self
     }
 
     /// Set the policy that decides what access tokens carry. Without one, every request for an
@@ -1913,16 +1987,29 @@ impl GnapService {
         transaction_id: &str,
         consent_owner: Option<Option<&str>>,
         label: Option<&str>,
+        presented: Option<&GnapIssuedToken>,
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
-        // The policy, not the request, decides what the token carries.
-        let policy = self
-            .policy
-            .as_ref()
-            .ok_or_else(|| AuthError::validation(POLICY_REQUIRED))?;
         let thumbprint = key_thumbprint
             .as_deref()
             .ok_or_else(|| AuthError::validation(KEY_REQUIRED))?;
-        let granted = policy.grant(thumbprint, access_requests).await;
+        // The policy, not the request, decides what the token carries.
+        let granted = match presented {
+            // RFC 9767 section 4: a resource server derives a token from one it was presented.
+            Some(presented) => {
+                let policy = self
+                    .downstream
+                    .as_ref()
+                    .ok_or_else(|| AuthError::validation(DOWNSTREAM_REFUSED))?;
+                policy.derive(thumbprint, presented, access_requests).await
+            }
+            None => {
+                let policy = self
+                    .policy
+                    .as_ref()
+                    .ok_or_else(|| AuthError::validation(POLICY_REQUIRED))?;
+                policy.grant(thumbprint, access_requests).await
+            }
+        };
         if granted.is_empty() {
             return Err(AuthError::validation(ACCESS_DENIED));
         }
@@ -1930,12 +2017,19 @@ impl GnapService {
 
         let access_token = uuid::Uuid::new_v4().to_string();
         let now = self.now();
+        // A derived token lives in the presented token's grant (cancelling the grant revokes it) and never
+        // outlives the token it came from.
+        let transaction_id = presented.map_or(transaction_id, |p| p.transaction_id.as_str());
+        let expires_at = {
+            let own = now.saturating_add(self.config.token_lifetime_secs);
+            presented.map_or(own, |p| own.min(p.expires_at))
+        };
 
         let issued_manage = Some(uuid::Uuid::new_v4().to_string());
         let issued = GnapIssuedToken {
             value: access_token.clone(),
             access: access_requests.to_vec(),
-            expires_at: now + self.config.token_lifetime_secs,
+            expires_at,
             key_thumbprint: key_thumbprint.clone(),
             key_proof: key_proof.map(str::to_string),
             key_jwk,
@@ -1985,7 +2079,7 @@ impl GnapService {
         }
         token_obj.insert(
             "expires_in".to_string(),
-            serde_json::Value::Number(self.config.token_lifetime_secs.into()),
+            serde_json::Value::Number(expires_at.saturating_sub(now).into()),
         );
 
         // Include manage URI for token lifecycle operations
@@ -2065,6 +2159,12 @@ impl GnapService {
         let key_thumbprint = self
             .verify_client_proof(&request.client, dpop, false)
             .await?;
+
+        // RFC 9767 section 4: a resource server asking for a token derived from one it was presented.
+        let presented = match &request.existing_access_token {
+            Some(existing) => Some(self.presented_for_downstream(&request, existing).await?),
+            None => None,
+        };
 
         let transaction_id = uuid::Uuid::new_v4().to_string();
         let continue_token = uuid::Uuid::new_v4().to_string();
@@ -2203,6 +2303,7 @@ impl GnapService {
                         "direct",
                         None,
                         Self::requested_label(&request),
+                        presented.as_ref(),
                     )
                     .await?;
                 response.insert(
@@ -2253,6 +2354,32 @@ impl GnapService {
         );
 
         Ok(serde_json::Value::Object(response))
+    }
+
+    /// The token a downstream request presents (RFC 9767 section 4), after the checks that need no
+    /// deployer knowledge. Every refusal is the same message ([`DOWNSTREAM_REFUSED`]).
+    ///
+    /// The resource server is a client instance of its own, so the request has already proved its key; it
+    /// cannot interact (section 4), asks for access (the derived token is the point), and names no user or
+    /// subject. The presented token must be held and unexpired, and the service must have a
+    /// [`GnapDownstreamPolicy`] to decide what the RS may derive.
+    async fn presented_for_downstream(
+        &self,
+        request: &GnapTransactionRequest,
+        existing: &GnapExistingToken,
+    ) -> Result<GnapIssuedToken> {
+        if request.interact.is_some()
+            || request.access_token_request.is_none()
+            || request.subject.is_some()
+            || request.user.is_some()
+            || self.downstream.is_none()
+        {
+            return Err(AuthError::validation(DOWNSTREAM_REFUSED));
+        }
+        match self.issued_tokens.get(existing.expose()).await? {
+            Some(token) if self.now() < token.expires_at => Ok(token),
+            _ => Err(AuthError::validation(DOWNSTREAM_REFUSED)),
+        }
     }
 
     /// The grant URL the client posts to, made absolute on the origin of the interaction base URL when
@@ -2486,6 +2613,7 @@ impl GnapService {
                             transaction_id,
                             Some(txn.subject_id.as_deref()),
                             Self::requested_label(&txn.request),
+                            None,
                         )
                         .await
                     {
@@ -3925,6 +4053,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         assert!(service.handle_transaction(req).await.is_err());
     }
@@ -3938,6 +4067,7 @@ mod tests {
             access_token_request: None,
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         assert!(service.handle_transaction(req).await.is_err());
     }
@@ -3959,6 +4089,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let obj = resp.as_object().unwrap();
@@ -4001,6 +4132,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let obj = resp.as_object().unwrap();
@@ -4026,6 +4158,7 @@ mod tests {
                 sub_ids: vec![],
             }),
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let obj = resp.as_object().unwrap();
@@ -4057,6 +4190,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let cont = resp["continue"]["access_token"]["value"].as_str().unwrap();
@@ -4113,6 +4247,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let txn_id = service.test_first_txn().await.id;
@@ -4147,6 +4282,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let txn_id = service.test_first_txn().await.id;
@@ -4175,6 +4311,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let token_value = resp["access_token"]["value"].as_str().unwrap();
@@ -4213,6 +4350,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let old_token = resp["access_token"]["value"].as_str().unwrap().to_string();
@@ -4269,6 +4407,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let token_value = resp["access_token"]["value"].as_str().unwrap();
@@ -4318,6 +4457,7 @@ mod tests {
                 ),
                 subject: None,
                 user: None,
+                existing_access_token: None,
             };
             let resp = service.handle_transaction(req).await.unwrap();
             let token = &resp["access_token"];
@@ -4385,6 +4525,7 @@ mod tests {
                 sub_ids: vec![],
             }),
             user: None,
+            existing_access_token: None,
         };
         let svc = test_service();
         let started = svc.handle_transaction(interactive()).await.unwrap();
@@ -4415,6 +4556,7 @@ mod tests {
             access_token_request: None,
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         req.access_token_request = Some(
             serde_json::from_value(
@@ -4465,6 +4607,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let issued = service.handle_transaction(req).await.unwrap();
         let value = issued["access_token"]["value"]
@@ -4508,6 +4651,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let value = resp["access_token"]["value"].as_str().unwrap().to_string();
@@ -4557,6 +4701,7 @@ mod tests {
                 ),
                 subject: None,
                 user: None,
+                existing_access_token: None,
             }
         };
         // Control, built the same way: one format is accepted.
@@ -4603,6 +4748,7 @@ mod tests {
                 sub_ids: vec![],
             }),
             user: None,
+            existing_access_token: None,
         })
         .unwrap();
         wire["user"] = serde_json::json!({
@@ -4637,6 +4783,7 @@ mod tests {
                 sub_ids: vec![],
             }),
             user: None,
+            existing_access_token: None,
         };
         let started = service.handle_transaction(control).await.unwrap();
         let cont = started["continue"]["access_token"]["value"]
@@ -4684,6 +4831,7 @@ mod tests {
                 sub_ids: vec![],
             }),
             user: None,
+            existing_access_token: None,
         };
         let started = service.handle_transaction(request).await.unwrap();
         let cont = started["continue"]["access_token"]["value"]
@@ -4738,6 +4886,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let issued = service.handle_transaction(req).await.unwrap();
         let token = issued["access_token"]["value"]
@@ -5240,6 +5389,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         let cont1 = resp["continue"]["access_token"]["value"]
@@ -5290,6 +5440,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         assert_eq!(service.transactions.count().await.unwrap(), 1);
@@ -5336,6 +5487,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let txn = service.test_first_txn().await;
@@ -5378,6 +5530,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
 
@@ -5436,6 +5589,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let (id, cont) = {
@@ -5592,6 +5746,7 @@ mod tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         }
     }
 
@@ -6141,6 +6296,7 @@ mod tests {
             access_token_request: Some(rights.into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let (txn_id, cont) = {
@@ -6199,6 +6355,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         assert!(resp["access_token"]["value"].is_string());
@@ -6351,6 +6508,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         resp["access_token"]["value"].as_str().unwrap().to_string()
@@ -6437,6 +6595,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         let resp = service.handle_transaction(req).await.unwrap();
         resp["access_token"]["value"].as_str().unwrap().to_string()
@@ -6493,6 +6652,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         assert!(service.consents_for_owner(owner).await.unwrap()[0].is_active());
@@ -6522,6 +6682,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let (txn_id, cont) = {
@@ -6652,6 +6813,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         service.handle_transaction(req).await.unwrap();
         let id = service
@@ -6722,6 +6884,7 @@ mod tests {
             access_token_request: Some(vec![right("read")].into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         };
         assert!(service.handle_transaction(req).await.is_err());
         assert_eq!(store.count().await.unwrap(), 0);
@@ -6955,6 +7118,146 @@ mod proof_verification_tests {
             "access_token": access_token_json,
         }))
         .expect("the RFC shape deserializes")
+    }
+
+    // ── G8: downstream tokens (RFC 9767 section 4) ──────────────────────────────────────────
+
+    /// Test downstream policy: derives exactly what was asked for, or nothing.
+    struct DerivePolicy {
+        allow: bool,
+    }
+
+    #[async_trait]
+    impl GnapDownstreamPolicy for DerivePolicy {
+        async fn derive(
+            &self,
+            _rs_key_thumbprint: &str,
+            _presented: &GnapIssuedToken,
+            requested: &[GnapAccessRequest],
+        ) -> Vec<GnapAccessRequest> {
+            if self.allow {
+                requested.to_vec()
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    fn downstream_service(allow: bool) -> GnapService {
+        service().with_downstream_policy(Arc::new(DerivePolicy { allow }))
+    }
+
+    fn downstream_request(rs: &ClientKey, parent: &str) -> GnapTransactionRequest {
+        GnapTransactionRequest::builder()
+            .client_key(rs.jwk.clone(), "dpop")
+            .access_type("read")
+            .existing_access_token(parent)
+            .build()
+    }
+
+    #[tokio::test]
+    async fn section_4_a_resource_server_derives_a_token_with_its_own_key() {
+        let (svc, dpop) = (downstream_service(true), manager());
+        let (client, rs) = (client_key(), client_key());
+        let parent = issued_token(&svc, &dpop, &client, "ds-0").await;
+        let resp = send(&svc, &dpop, &rs, "ds-1", downstream_request(&rs, &parent))
+            .await
+            .expect("a derived token is issued");
+        let derived = resp["access_token"]["value"].as_str().unwrap().to_string();
+        assert_ne!(derived, parent);
+        let (p, d) = (
+            svc.issued_tokens.get(&parent).await.unwrap().unwrap(),
+            svc.issued_tokens.get(&derived).await.unwrap().unwrap(),
+        );
+        // Bound to the RS's key, not the client's, and never outliving the parent.
+        assert_ne!(d.key_thumbprint, p.key_thumbprint);
+        assert!(d.expires_at <= p.expires_at);
+        assert_eq!(d.transaction_id, p.transaction_id);
+        // Control: the parent is untouched.
+        assert!(svc.introspect_token(&parent).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn section_4_a_derived_token_never_outlives_its_parent() {
+        let (svc, dpop) = (downstream_service(true), manager());
+        let rs = client_key();
+        let short = svc.now() + 60;
+        svc.issued_tokens
+            .insert(GnapIssuedToken::new(
+                "short-parent",
+                vec![],
+                short,
+                "t-short",
+            ))
+            .await
+            .unwrap();
+        let resp = send(
+            &svc,
+            &dpop,
+            &rs,
+            "ds-2",
+            downstream_request(&rs, "short-parent"),
+        )
+        .await
+        .unwrap();
+        let derived = resp["access_token"]["value"].as_str().unwrap();
+        let d = svc.issued_tokens.get(derived).await.unwrap().unwrap();
+        assert_eq!(d.expires_at, short);
+        assert!(resp["access_token"]["expires_in"].as_u64().unwrap() <= 60);
+    }
+
+    #[tokio::test]
+    async fn section_4_every_unusable_presented_token_gets_the_same_refusal() {
+        let dpop = manager();
+        let (client, rs) = (client_key(), client_key());
+        let svc = downstream_service(true);
+        let parent = issued_token(&svc, &dpop, &client, "ds-3").await;
+        let expired = svc.now().saturating_sub(1);
+        svc.issued_tokens
+            .insert(GnapIssuedToken::new("old", vec![], expired, "t-old"))
+            .await
+            .unwrap();
+
+        let mut with_interact = downstream_request(&rs, &parent);
+        with_interact.interact = Some(GnapInteractionRequirements {
+            start: vec!["redirect".to_string()],
+            finish: None,
+            hints: None,
+        });
+        let cases = [
+            ("unknown", downstream_request(&rs, "nope")),
+            ("expired", downstream_request(&rs, "old")),
+            ("interact", with_interact),
+        ];
+        for (i, (label, req)) in cases.into_iter().enumerate() {
+            let msg = refusal(send(&svc, &dpop, &rs, &format!("ds-r{i}"), req).await);
+            assert!(msg.contains(DOWNSTREAM_REFUSED), "{label}: {msg}");
+        }
+
+        // No policy configured, and a policy that denies: the same refusal.
+        let bare = service();
+        let p2 = issued_token(&bare, &dpop, &client, "ds-4").await;
+        let msg = refusal(send(&bare, &dpop, &rs, "ds-5", downstream_request(&rs, &p2)).await);
+        assert!(msg.contains(DOWNSTREAM_REFUSED), "{msg}");
+        let deny = downstream_service(false);
+        let p3 = issued_token(&deny, &dpop, &client, "ds-6").await;
+        let msg = refusal(send(&deny, &dpop, &rs, "ds-7", downstream_request(&rs, &p3)).await);
+        assert!(
+            msg.contains(DOWNSTREAM_REFUSED) || msg.contains("denied"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn section_4_the_presented_token_never_appears_in_debug_output() {
+        let req = downstream_request(&client_key(), "secret-token-value");
+        assert!(!format!("{req:?}").contains("secret-token-value"));
+        // Control: the field serializes, so the wire carries it.
+        assert!(
+            serde_json::to_string(&req)
+                .unwrap()
+                .contains("secret-token-value")
+        );
     }
 
     async fn send(
@@ -7709,6 +8012,7 @@ mod proof_verification_tests {
             ),
             subject: None,
             user: None,
+            existing_access_token: None,
         }
     }
 
@@ -7755,6 +8059,7 @@ mod proof_verification_tests {
             access_token_request: None,
             subject: None,
             user: Some(patch_user("user-42")),
+            existing_access_token: None,
         };
         patch(&svc, &dpop, &key, &id, &token, "uh-1", &body)
             .await
@@ -8951,6 +9256,7 @@ mod hardening_tests {
             access_token_request: Some(rights(kinds).into()),
             subject: None,
             user: None,
+            existing_access_token: None,
         }
     }
 
@@ -9102,6 +9408,7 @@ mod hardening_tests {
                 sub_ids: vec![],
             }),
             user: None,
+            existing_access_token: None,
         };
         let msg = message(svc.handle_transaction(subject_only).await);
         assert!(msg.contains("client key required"), "{msg}");

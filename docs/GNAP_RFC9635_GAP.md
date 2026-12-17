@@ -107,7 +107,7 @@ Nothing here is a wire rule. What this crate can enforce is tested: 12.4.2 (`sec
 
 ## 2. RFC 9767 (resource-server connections)
 
-**Done** (`src/protocols/gnap_rs.rs`, `gnap_http.rs`, the axum and actix adapters; guide: `docs/GNAP_RS_API.md`): RS-facing discovery (3.1, #424), authenticating the RS by its own key through the deployer's `ResourceServerAuthenticator` (3.2), token introspection (3.3, #424, #425) and resource set registration (3.4, #472). The suite `tests/conformance/gnap/rs-vectors.json` (version 2) covers all four.  **Still open**: deriving a downstream token (4), and token formats (2.2) beyond advertising the AS's list and intersecting it on registration. The crate ships no RS key proof verifier until G2 (`httpsig`) lands; the deployer supplies one. `introspect_token` (1346) is an in-process lookup with a different response shape, not the RFC 9767 introspection.
+**Done** (`src/protocols/gnap_rs.rs`, `gnap_http.rs`, the axum and actix adapters; guide: `docs/GNAP_RS_API.md`): RS-facing discovery (3.1, #424), authenticating the RS by its own key through the deployer's `ResourceServerAuthenticator` (3.2), token introspection (3.3, #424, #425) and resource set registration (3.4, #472). The suite `tests/conformance/gnap/rs-vectors.json` (version 2) covers all four.  Downstream tokens (4) are built: a resource server posts to the grant endpoint with its own proved key and `existing_access_token`; the request is refused with one message when it carries `interact`, `subject` or `user`, when no `GnapDownstreamPolicy` is configured, or when the presented token is unknown or expired. The policy decides what is derived (RFC 9767 requires the AS to judge that the token suits the RS; only the deployer knows that), an empty answer denies, and the derived token expires no later than its parent. **Still open**: revoking a parent token does not revoke what was derived from it, and token formats (2.2) beyond advertising the AS's list and intersecting it on registration. The crate ships no RS key proof verifier until G2 (`httpsig`) lands; the deployer supplies one. `introspect_token` (1346) is an in-process lookup with a different response shape, not the RFC 9767 introspection.
 
 ## 3. Facts about tokens and storage
 
@@ -132,7 +132,7 @@ Each slice is one PR, with a born-red test before the code, a mutation check, an
 | G5 | continuation and tokens | polling with `wait` / `too_fast`, PATCH modify, DELETE revoke grant, grant state machine, rotate and revoke with proof, key rotation, `Authorization: GNAP` parsing |
 | G6 | policy, consent, storage | policy backed by the access-control engine (AC4), consent records, storage through a trait (PersistAnt-style), not one hard-wired store |
 | G7 | HTTP and discovery | axum and actix routes, `OPTIONS` discovery (9.2), RS-first (9.1) |
-| G8 | RFC 9767 | RS connections, introspection, resource set registration, downstream tokens. Done: 3.1-3.4 (#424, #425, #472). Open: downstream tokens (4), token formats (2.2) |
+| G8 | RFC 9767 | RS connections, introspection, resource set registration, downstream tokens. Done: 3.1-3.4 (#424, #425, #472). Downstream tokens (4) done. Open: cascade revocation from the parent token, token formats (2.2) |
 | G9 | agents | agent principals and delegation by an account holder (below) |
 | G10 | conformance | RFC example vectors (including the 4.2.3 hash example), one test per 11.x item |
 

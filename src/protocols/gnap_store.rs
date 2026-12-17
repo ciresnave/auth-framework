@@ -627,6 +627,7 @@ mod tests {
                 access_token_request: None,
                 subject: None,
                 user: None,
+                existing_access_token: None,
             },
             continue_token: "ct".to_string(),
             created_at,
