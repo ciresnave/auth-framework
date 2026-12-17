@@ -1,0 +1,1 @@
+docs/ROADMAP.md tracked issues: #92 marked fixed, the #106 row records the 2026-12-17 upstream check (`kryptering` 0.8.3 still gates Windows), and a row for the open Dependabot `glob` alert 158 names its blocker, dev-only scope and recheck date. Documentation only.
