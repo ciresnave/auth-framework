@@ -1,0 +1,1 @@
+GNAP conformance suite v11: four replayable `httpsig` key-rotation vectors (RFC 9635 7.3.1.1: both keys sign; the new key unsigned; the old key unsigned; a replay) with two harness steps (`httpsig_issue`, `httpsig_rotate_key`). Test vectors only; no library behaviour changes.
