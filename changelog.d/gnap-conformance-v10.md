@@ -1,1 +1,0 @@
-GNAP conformance suite v10: one vector (`cont-poll-too-fast`, RFC 9635 3.6) shows that a continuation request made before the announced wait is refused as too_fast and leaves the continuation token usable. The harness gains an optional `config.poll_wait_secs` and an `error_contains` check on refusals. Test vectors only; no library behaviour changes.
