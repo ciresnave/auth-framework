@@ -201,6 +201,10 @@ fn finish_step(
     match step["expect"]["outcome"].as_str().unwrap_or("response") {
         "error" => {
             assert!(result.is_err(), "{id}: expected a refusal, got {result:?}");
+            if let Some(want) = step["expect"]["error_contains"].as_str() {
+                let got = format!("{}", result.as_ref().unwrap_err());
+                assert!(got.contains(want), "{id}: refusal {got:?} lacks {want:?}");
+            }
         }
         "response" => {
             let response = result.unwrap_or_else(|e| panic!("{id}: expected a response, got {e}"));
@@ -249,7 +253,7 @@ async fn gnap_vectors() {
         }
 
         let service = GnapService::new(config_from(&v["config"]))
-            .with_poll_wait_secs(0)
+            .with_poll_wait_secs(v["config"]["poll_wait_secs"].as_u64().unwrap_or(0))
             .with_access_policy(Arc::new(GrantAll));
         let (key, other) = (client_key(), client_key());
         let mut vars: HashMap<String, String> = HashMap::new();

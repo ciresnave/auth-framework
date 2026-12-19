@@ -7,7 +7,7 @@ Each vector has:
 
 - `id`, `rfc`, `section`: where in the RFC the behaviour comes from.
 - `kind`: `positive` (a conforming exchange) or `negative` (a request that must be refused).
-- `config`: the server settings to start from (`enabled`, `transaction_endpoint`, `interaction_base_url`).
+- `config`: the server settings to start from (`enabled`, `transaction_endpoint`, `interaction_base_url`, and optionally `poll_wait_secs`, the continuation wait the server announces and enforces; default 0, no wait).
 - `client_key`: `dpop` means the replayer generates a fresh P-256 key and puts it in the request as
   `client.key` (`proof: "dpop"`, with the public key as `jwk`). Absent means the request names no key.
 - `proof`: with a `client_key`, what accompanies the request: `valid` (a DPoP proof for `POST` and the
@@ -34,7 +34,7 @@ Each vector has:
   to use it. `not_equals_saved` asserts a response string differs from a saved one.
   A refused step is not retried: later steps run against whatever state the server is left in.
 - `request`: the JSON body sent to the transaction endpoint (before the replayer adds `client`).
-- `expect.outcome`: `response` (the server answers) or `error` (it refuses).
+- `expect.outcome`: `response` (the server answers) or `error` (it refuses).  An `error` may carry `error_contains`, a substring the refusal text must hold.
 - `expect.assert`: checks on a response, each a JSON Pointer `path` and an `op`:
   `exists`, `absent`, `is_string`, `is_number`, `is_array`, `equals` (with `value`), `starts_with` (with `value`, and something after it), `min_length`
   (a string of at least `value` characters) or `not_equals_saved`.
@@ -46,5 +46,5 @@ Rules for adding a vector:
 3. A vector that describes behaviour not yet fixed in a published release is held back until
    that release is out.
 
-Scope of suite version 9: the transaction endpoint, continuation, token rotation and revocation, the interaction hash and the RFC 9635 section 11 checks the endpoint can answer, with DPoP client-key proofs. The server under test grants whatever is requested (a permissive access policy). RFC 9767 and the remaining section 11 checks are added
+Scope of suite version 10: the transaction endpoint, continuation, token rotation and revocation, the interaction hash and the RFC 9635 section 11 checks the endpoint can answer, with DPoP client-key proofs. The server under test grants whatever is requested (a permissive access policy). RFC 9767 and the remaining section 11 checks are added
 in later versions of the suite.
