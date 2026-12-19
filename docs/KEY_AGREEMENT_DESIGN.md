@@ -130,8 +130,7 @@ non-signing keys and adds `LocalKey::is_signing()`; the proposal is the second.
 Question 2 above is answered: X25519 shipped first (#496), P-256 follows on the same design, as a second `Pair` variant.
 
 - **Mechanism.** ECDH-ES on NIST P-256 as JWE specifies it (RFC 7518 section 4.6; NIST SP 800-56A). Nothing here is a new
-  mechanism, so there is no patent question beyond the standard one: it is the RFC-standard algorithm, implemented by the
-  RustCrypto `p256` crate (MIT or Apache-2.0).
+  mechanism: it is the RFC-standard algorithm, implemented by the RustCrypto `p256` crate (MIT or Apache-2.0).
 - **Dependency.** `p256` 0.14 as a direct, **optional** dependency behind the existing `key-agreement` feature, with
   `default-features = false` and only `ecdh`, `pkcs8` and `std` (no ECDSA, no PEM). `ring` offers only ephemeral
   agreement, so a key a store holds needs it. The default build's dependency tree is unchanged; `Cargo.lock` gains no
