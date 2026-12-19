@@ -662,7 +662,7 @@ async fn handle_user_action(state: AppState, action: UserAction) -> Result<()> {
             Ok(())
         }
         // These four commands have no storage behind them yet: the CLI's `AppState` holds only
-        // configuration. They fail, so a script never reads a printed warning as a success.
+        // configuration, so each returns `not implemented`.
         UserAction::Create { .. } => Err(not_implemented("users create")),
         UserAction::Update { .. } => Err(not_implemented("users update")),
         UserAction::Delete { .. } => Err(not_implemented("users delete")),
@@ -1801,7 +1801,7 @@ mod tests {
     /// The four user-mutating commands exit non-zero, naming themselves, and change nothing.
     #[cfg(feature = "cli")]
     #[tokio::test]
-    async fn the_unbuilt_user_commands_fail_instead_of_pretending() {
+    async fn the_unbuilt_user_commands_return_not_implemented() {
         let actions = [
             (
                 "users create",
