@@ -9,8 +9,6 @@ use crate::errors::{AuthError, Result};
 #[cfg(feature = "cli")]
 use colored::Colorize;
 #[cfg(feature = "cli")]
-use dialoguer::{Confirm, Password};
-#[cfg(feature = "cli")]
 use indicatif::{ProgressBar, ProgressStyle};
 #[cfg(feature = "cli")]
 use std::collections::HashMap;
@@ -661,100 +659,22 @@ async fn handle_user_action(state: AppState, action: UserAction) -> Result<()> {
             if let Some(limit_val) = limit {
                 println!("(Showing up to {} users)", limit_val.to_string().dimmed());
             }
+            Ok(())
         }
-        UserAction::Create {
-            email,
-            password,
-            admin,
-        } => {
-            println!("👤 Creating new user: {}", email.cyan());
-
-            let _password = if let Some(pwd) = password {
-                pwd
-            } else {
-                Password::new()
-                    .with_prompt("Enter password")
-                    .with_confirmation("Confirm password", "Passwords don't match")
-                    .interact()
-                    .map_err(|e| AuthError::Cli(format!("Password input failed: {}", e)))?
-            };
-
-            // User creation requires a storage backend wired into AppState.
-            // The AppState for the CLI currently holds only configuration;
-            // connect it to an AuthFramework instance with storage to complete
-            // this operation.
-            println!(
-                "{}",
-                "⚠️  User creation requires a connected storage backend.  \
-                 Wire AppState to an AuthFramework instance to enable this operation."
-                    .yellow()
-            );
-            println!(
-                "   Requested: create user {} (admin: {})",
-                email.cyan(),
-                admin
-            );
-        }
-        UserAction::Update {
-            user,
-            email,
-            active,
-        } => {
-            println!("✏️  Requested update for user: {}", user.cyan());
-            if let Some(new_email) = email {
-                println!("   → new email: {}", new_email.green());
-            }
-            if let Some(is_active) = active {
-                println!(
-                    "   → active: {}",
-                    if is_active {
-                        "true".green()
-                    } else {
-                        "false".red()
-                    }
-                );
-            }
-            println!(
-                "{}",
-                "⚠️  User updates require a connected storage backend.".yellow()
-            );
-        }
-        UserAction::Delete { user, force } => {
-            if !force {
-                let confirm = Confirm::new()
-                    .with_prompt(format!(
-                        "Are you sure you want to delete user '{}'?",
-                        user.red()
-                    ))
-                    .default(false)
-                    .interact()
-                    .map_err(|e| AuthError::Cli(format!("Confirmation input failed: {}", e)))?;
-
-                if !confirm {
-                    println!("❌ User deletion cancelled");
-                    return Ok(());
-                }
-            }
-
-            println!(
-                "{}",
-                "⚠️  User deletion requires a connected storage backend.".yellow()
-            );
-            println!("   Requested: delete user {}", user.red());
-        }
-        UserAction::SetRole { email, role } => {
-            println!(
-                "{}",
-                "⚠️  Role assignment requires a connected storage backend.".yellow()
-            );
-            println!(
-                "   Requested: set role {} for user {}",
-                role.green(),
-                email.cyan()
-            );
-        }
+        // These four commands have no storage behind them yet: the CLI's `AppState` holds only
+        // configuration, so each returns `not implemented`.
+        UserAction::Create { .. } => Err(not_implemented("users create")),
+        UserAction::Update { .. } => Err(not_implemented("users update")),
+        UserAction::Delete { .. } => Err(not_implemented("users delete")),
+        UserAction::SetRole { .. } => Err(not_implemented("users set-role")),
     }
-    Ok(())
+}
+
+/// The refusal of a command whose storage-backed implementation does not exist yet.
+fn not_implemented(command: &str) -> AuthError {
+    AuthError::Cli(format!(
+        "not implemented: `{command}` needs a storage backend wired into the CLI's AppState; nothing was changed"
+    ))
 }
 
 #[cfg(feature = "cli")]
@@ -1876,6 +1796,69 @@ mod tests {
             custom: std::collections::HashMap::new(),
         };
         AppState::new(settings).unwrap()
+    }
+
+    /// The four user-mutating commands exit non-zero, naming themselves, and change nothing.
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn the_unbuilt_user_commands_return_not_implemented() {
+        let actions = [
+            (
+                "users create",
+                UserAction::Create {
+                    email: "a@example.com".into(),
+                    password: Some("pw".into()),
+                    admin: false,
+                },
+            ),
+            (
+                "users update",
+                UserAction::Update {
+                    user: "a".into(),
+                    email: None,
+                    active: None,
+                },
+            ),
+            (
+                "users delete",
+                UserAction::Delete {
+                    user: "a".into(),
+                    force: true,
+                },
+            ),
+            (
+                "users set-role",
+                UserAction::SetRole {
+                    email: "a@example.com".into(),
+                    role: "r".into(),
+                },
+            ),
+        ];
+        for (name, action) in actions {
+            let err = run_cli(
+                security_state(Default::default()),
+                CliCommand::Users { action },
+            )
+            .await
+            .expect_err(name)
+            .to_string();
+            assert!(
+                err.contains("not implemented") && err.contains(name),
+                "{name}: {err}"
+            );
+        }
+        // Control: the read-only listing still succeeds.
+        run_cli(
+            security_state(Default::default()),
+            CliCommand::Users {
+                action: UserAction::List {
+                    limit: None,
+                    active: false,
+                },
+            },
+        )
+        .await
+        .expect("list still works");
     }
 
     #[cfg(feature = "cli")]
