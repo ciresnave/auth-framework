@@ -107,7 +107,7 @@ impl SqliteStorage {
 /// late. (`ttl.as_secs()` truncated the sub-second part, which made a TTL such as 1.5 s expire
 /// anywhere between 0.5 s and 1.5 s after being stored.)
 fn expires_at_secs(ttl: Duration) -> i64 {
-    // A TTL too long to represent clamps to the latest representable expiry instead of wrapping.
+    // A TTL too long to represent clamps to the latest representable expiry.
     let ahead = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
     let expires_ms = jiff::Timestamp::now()
         .as_millisecond()
