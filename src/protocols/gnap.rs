@@ -2062,6 +2062,7 @@ impl GnapService {
             transaction_id: transaction_id.to_string(),
             manage_token: issued_manage.clone(),
             label: label.map(str::to_string),
+            parent: presented.and_then(|p| p.manage_token.clone()),
         };
 
         // An approved interactive transaction leaves a consent record, written before the token
@@ -3286,8 +3287,12 @@ impl GnapService {
     ) -> Result<()> {
         self.require_token_key_proof(token_value, "Token not found", dpop)
             .await?;
-        if self.issued_tokens.remove(token_value).await?.is_none() {
+        let Some(removed) = self.issued_tokens.remove(token_value).await? else {
             return Err(AuthError::validation("Token not found"));
+        };
+        // Tokens derived from this one (RFC 9767 section 4) go with it.
+        if let Some(manage_token) = &removed.manage_token {
+            self.issued_tokens.remove_derived_from(manage_token).await?;
         }
         Ok(())
     }
@@ -3508,6 +3513,7 @@ impl GnapService {
             // client that retries a rotation it never saw answered finds the same URI.
             manage_token: old.manage_token.clone(),
             label: old.label.clone(),
+            parent: old.parent.clone(),
         };
 
         let mut token_obj = serde_json::Map::new();
@@ -6519,6 +6525,9 @@ mod tests {
         async fn remove_for_key(&self, thumbprint: &str) -> Result<usize> {
             self.inner.remove_for_key(thumbprint).await
         }
+        async fn remove_derived_from(&self, manage_token: &str) -> Result<usize> {
+            self.inner.remove_derived_from(manage_token).await
+        }
         async fn count(&self) -> Result<usize> {
             self.inner.count().await
         }
@@ -7559,6 +7568,63 @@ mod proof_verification_tests {
             .await
             .unwrap();
         assert!(!is_live(&svc, &token).await);
+    }
+
+    #[tokio::test]
+    async fn section_4_revoking_a_token_revokes_what_was_derived_from_it() {
+        let (svc, dpop) = (downstream_service(true), manager());
+        let (client, rs) = (client_key(), client_key());
+        let parent = issued_token(&svc, &dpop, &client, "cs-0").await;
+        let other = issued_token(&svc, &dpop, &client, "cs-other").await;
+        let value_of =
+            |r: serde_json::Value| r["access_token"]["value"].as_str().unwrap().to_string();
+        let child = value_of(
+            send(&svc, &dpop, &rs, "cs-1", downstream_request(&rs, &parent))
+                .await
+                .unwrap(),
+        );
+        // A token derived from the derived token goes too.
+        let grandchild = value_of(
+            send(&svc, &dpop, &rs, "cs-2", downstream_request(&rs, &child))
+                .await
+                .unwrap(),
+        );
+        // Control: a token that is not in this lineage stays.
+        let good = dpop_header(&client, &client, "POST", MANAGE_URI, "cs-revoke");
+        svc.revoke_token_with_proof(&dpop, &proof(Some(&good), MANAGE_URI), &parent)
+            .await
+            .unwrap();
+        assert!(!is_live(&svc, &parent).await);
+        assert!(!is_live(&svc, &child).await);
+        assert!(!is_live(&svc, &grandchild).await);
+        assert!(is_live(&svc, &other).await);
+    }
+
+    #[tokio::test]
+    async fn section_4_a_rotated_parent_still_revokes_its_derived_tokens() {
+        let (svc, dpop) = (downstream_service(true), manager());
+        let (client, rs) = (client_key(), client_key());
+        let parent = issued_token(&svc, &dpop, &client, "cr-0").await;
+        let child = send(&svc, &dpop, &rs, "cr-1", downstream_request(&rs, &parent))
+            .await
+            .unwrap()["access_token"]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let header = dpop_header(&client, &client, "POST", MANAGE_URI, "cr-rotate");
+        let rotated = svc
+            .rotate_token_with_proof(&dpop, &proof(Some(&header), MANAGE_URI), &parent)
+            .await
+            .unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(is_live(&svc, &child).await);
+        let good = dpop_header(&client, &client, "POST", MANAGE_URI, "cr-revoke");
+        svc.revoke_token_with_proof(&dpop, &proof(Some(&good), MANAGE_URI), &rotated)
+            .await
+            .unwrap();
+        assert!(!is_live(&svc, &child).await);
     }
 
     #[tokio::test]
