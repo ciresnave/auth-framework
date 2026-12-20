@@ -137,6 +137,55 @@ pub async fn revocation_list(store: &dyn KeyStore) -> Result<Vec<RevokedKey>> {
         .collect()
 }
 
+/// The fact that a key was revoked (KM5), as handed to a [`RevocationSink`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyRevocation {
+    /// The key that stopped being trusted.
+    pub key: RevokedKey,
+    /// Unix seconds when the revocation was made.
+    pub at: u64,
+}
+
+/// Where the fact of a revocation goes (KM5): a message bus, a feed, a webhook to relying
+/// parties. The crate calls it after the key has been revoked; it does not retry or queue.
+#[async_trait]
+pub trait RevocationSink: Send + Sync {
+    /// Publish `revocation`. An error means the fact may not have been published; the key stays
+    /// revoked either way.
+    async fn publish(&self, revocation: &KeyRevocation) -> Result<()>;
+}
+
+/// [`super::revoke`] `kid` in `store`, then hand the fact to `sink`. The key is revoked even if
+/// the sink fails; the error then says so and the caller can publish again from
+/// [`revocation_list`].
+pub async fn revoke_and_publish(
+    store: &dyn KeyStore,
+    kid: &Kid,
+    sink: &dyn RevocationSink,
+) -> Result<KeyRevocation> {
+    let info = store.info(kid).await?;
+    super::revoke(store, kid).await?;
+    let revocation = KeyRevocation {
+        key: RevokedKey {
+            thumbprint: info
+                .public
+                .as_ref()
+                .map(PublicJwk::thumbprint)
+                .transpose()?,
+            kid: info.kid,
+            kind: info.kind,
+            alg: info.alg,
+        },
+        at: unix_now(),
+    };
+    sink.publish(&revocation).await.map_err(|e| {
+        AuthError::internal(format!(
+            "key {kid} is revoked but publishing the revocation failed: {e}"
+        ))
+    })?;
+    Ok(revocation)
+}
+
 /// The X25519 shared secret between the key-agreement key `kid` in `store` and `peer_public`
 /// (32 bytes): the call a JWE layer makes to decrypt. Only an `Active` or `Retiring` key agrees
 /// (a retiring key must still open what was encrypted to it before the rotation; a pending,

@@ -684,6 +684,8 @@ pub struct GnapService {
     /// Decides what a resource server may derive from a token it holds (RFC 9767 section 4); without
     /// one every request with `existing_access_token` is refused.
     downstream: Option<Arc<dyn GnapDownstreamPolicy>>,
+    /// Told when a client key is revoked by key id (KM5); see [`GnapService::with_revocation_sink`].
+    revocation_sink: Option<Arc<dyn crate::keys::RevocationSink>>,
     /// Active transactions (keyed by transaction ID)
     transactions: Arc<dyn GnapTransactionStore>,
     /// Issued access tokens (keyed by token value)
@@ -809,6 +811,7 @@ impl GnapService {
             config,
             policy: None,
             downstream: None,
+            revocation_sink: None,
             transactions: Arc::new(InMemoryTransactionStore::new()),
             issued_tokens: Arc::new(InMemoryTokenStore::new()),
             instances: None,
@@ -989,6 +992,12 @@ impl GnapService {
         self
     }
 
+    /// Publish every key revoked through [`GnapService::revoke_client_key_by_kid`] to `sink` (KM5).
+    pub fn with_revocation_sink(mut self, sink: Arc<dyn crate::keys::RevocationSink>) -> Self {
+        self.revocation_sink = Some(sink);
+        self
+    }
+
     /// Set the policy that decides what access tokens carry. Without one, every request for an
     /// access token is denied.
     pub fn with_access_policy(mut self, policy: Arc<dyn GnapAccessPolicy>) -> Self {
@@ -1108,7 +1117,24 @@ impl GnapService {
             })?
             .thumbprint()?;
         crate::keys::revoke(store, kid).await?;
-        self.revoke_client_key(&thumbprint).await
+        let report = self.revoke_client_key(&thumbprint).await?;
+        if let Some(sink) = &self.revocation_sink {
+            let revocation = crate::keys::KeyRevocation {
+                key: crate::keys::RevokedKey {
+                    kid: info.kid.clone(),
+                    kind: info.kind,
+                    alg: info.alg.clone(),
+                    thumbprint: Some(thumbprint),
+                },
+                at: self.now(),
+            };
+            sink.publish(&revocation).await.map_err(|e| {
+                AuthError::internal(format!(
+                    "key {kid} is revoked and its grants are gone, but publishing the revocation failed: {e}"
+                ))
+            })?;
+        }
+        Ok(report)
     }
 
     // ── Key Binding Helpers ──────────────────────────────────────────────
@@ -6740,6 +6766,103 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A sink that records what it is given, or fails.
+    struct RecordingSink {
+        seen: std::sync::Mutex<Vec<crate::keys::KeyRevocation>>,
+        fail: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::keys::RevocationSink for RecordingSink {
+        async fn publish(&self, r: &crate::keys::KeyRevocation) -> Result<()> {
+            if self.fail {
+                return Err(AuthError::internal("bus down"));
+            }
+            self.seen.lock().unwrap().push(r.clone());
+            Ok(())
+        }
+    }
+
+    async fn client_key_in(
+        store: &crate::keys::MemoryKeyStore,
+    ) -> (crate::keys::Kid, GnapJwk, String) {
+        use crate::keys::{KeyState, KeyStore};
+        let key = crate::keys::LocalKey::generate(
+            crate::keys::KeyKind::GnapClient,
+            crate::keys::SigningAlg::Es256,
+            None,
+        )
+        .unwrap();
+        let kid = key.public().kid.clone().unwrap();
+        let tp = key.public().thumbprint().unwrap();
+        let jwk: GnapJwk = serde_json::from_value(key.public().to_value()).unwrap();
+        store.insert(key, KeyState::Active).await.unwrap();
+        (kid, jwk, tp)
+    }
+
+    #[tokio::test]
+    async fn revoking_by_kid_publishes_the_fact_once_the_grants_are_gone() {
+        let store = crate::keys::MemoryKeyStore::new();
+        let (kid, jwk, tp) = client_key_in(&store).await;
+        let sink = Arc::new(RecordingSink {
+            seen: Default::default(),
+            fail: false,
+        });
+        let service = test_service().with_revocation_sink(sink.clone());
+        let token = direct_token_for(&service, jwk).await;
+        service
+            .revoke_client_key_by_kid(&store, &kid)
+            .await
+            .unwrap();
+        assert!(service.introspect_token(&token).await.unwrap().is_none());
+        let seen = sink.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].key.kid, kid);
+        assert_eq!(seen[0].key.thumbprint.as_deref(), Some(tp.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_failing_sink_leaves_the_key_revoked_and_the_grants_gone() {
+        use crate::keys::{KeyState, KeyStore};
+        let store = crate::keys::MemoryKeyStore::new();
+        let (kid, jwk, _) = client_key_in(&store).await;
+        let sink = Arc::new(RecordingSink {
+            seen: Default::default(),
+            fail: true,
+        });
+        let service = test_service().with_revocation_sink(sink);
+        let token = direct_token_for(&service, jwk).await;
+        let err = service
+            .revoke_client_key_by_kid(&store, &kid)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("publishing the revocation failed"));
+        assert_eq!(store.info(&kid).await.unwrap().state, KeyState::Revoked);
+        assert!(service.introspect_token(&token).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn keys_revoke_and_publish_hands_the_sink_the_revoked_key() {
+        let store = crate::keys::MemoryKeyStore::new();
+        let (kid, _, tp) = client_key_in(&store).await;
+        let sink = RecordingSink {
+            seen: Default::default(),
+            fail: false,
+        };
+        let r = crate::keys::revoke_and_publish(&store, &kid, &sink)
+            .await
+            .unwrap();
+        assert_eq!(r.key.thumbprint.as_deref(), Some(tp.as_str()));
+        assert_eq!(sink.seen.lock().unwrap().len(), 1);
+        // Already revoked: an error, and nothing more is published.
+        assert!(
+            crate::keys::revoke_and_publish(&store, &kid, &sink)
+                .await
+                .is_err()
+        );
+        assert_eq!(sink.seen.lock().unwrap().len(), 1);
     }
 
     // ── Transaction store (G6 slice 3) ───────────────────────────────────
