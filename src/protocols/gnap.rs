@@ -2037,49 +2037,106 @@ impl GnapService {
 
     /// The rights a request asks for, after the checks of RFC 9635 sections 2.1.1 and 2.1.2: an empty token
     /// request, an empty access type, or a flag this server does not support is refused (this server supports
-    /// no flag, so any is `invalid_flag`), and so is more than one access token in a request, which this
-    /// server does not issue. An access right given as a reference string (section 8.1) is carried as a right
-    /// whose type is that string; `datatypes`, `identifier` and `privileges` of an access object are carried
-    /// to the policy (RFC 9635 section 8.2).
+    /// no flag, so any is `invalid_flag`), and so is a request for multiple access tokens whose labels are
+    /// missing or repeated. The rights of every requested token are returned together; use
+    /// [`GnapService::requested_tokens`] to keep them apart. An access right given as a reference string
+    /// (section 8.1) is carried as a right whose type is that string, with `reference` set; `datatypes`,
+    /// `identifier` and `privileges` of an access object are carried to the policy (RFC 9635 section 8.2).
     pub fn requested_rights(requests: &GnapAccessTokenRequests) -> Result<Vec<GnapAccessRequest>> {
+        Ok(Self::requested_tokens(requests)?
+            .into_iter()
+            .flat_map(|(_, rights)| rights)
+            .collect())
+    }
+
+    /// The access tokens a request asks for, each with its `label` (RFC 9635 sections 2.1.1 and 2.1.2) and
+    /// the rights it names, after the checks of [`GnapService::requested_rights`].
+    pub fn requested_tokens(
+        requests: &GnapAccessTokenRequests,
+    ) -> Result<Vec<(Option<String>, Vec<GnapAccessRequest>)>> {
         validate_access_token_requests_with_flags(requests, &[])
             .map_err(|e| AuthError::validation(e.to_string()))?;
-        let [request] = requests.as_slice() else {
-            return Err(AuthError::validation(
-                "this server issues one access token per request",
-            ));
-        };
-        Ok(request
-            .access
+        Ok(requests
+            .as_slice()
             .iter()
-            .map(|access| match access {
-                GnapAccess::Reference(reference) => GnapAccessRequest {
-                    access_type: reference.clone(),
-                    reference: true,
-                    ..GnapAccessRequest::default()
-                },
-                GnapAccess::Object(object) => GnapAccessRequest {
-                    access_type: object.access_type.clone(),
-                    actions: object.actions.clone().unwrap_or_default(),
-                    locations: object.locations.clone().unwrap_or_default(),
-                    datatypes: object.datatypes.clone().unwrap_or_default(),
-                    identifier: object.identifier.clone(),
-                    privileges: object.privileges.clone().unwrap_or_default(),
-                    reference: false,
-                },
+            .map(|request| {
+                let rights = request
+                    .access
+                    .iter()
+                    .map(|access| match access {
+                        GnapAccess::Reference(reference) => GnapAccessRequest {
+                            access_type: reference.clone(),
+                            reference: true,
+                            ..GnapAccessRequest::default()
+                        },
+                        GnapAccess::Object(object) => GnapAccessRequest {
+                            access_type: object.access_type.clone(),
+                            actions: object.actions.clone().unwrap_or_default(),
+                            locations: object.locations.clone().unwrap_or_default(),
+                            datatypes: object.datatypes.clone().unwrap_or_default(),
+                            identifier: object.identifier.clone(),
+                            privileges: object.privileges.clone().unwrap_or_default(),
+                            reference: false,
+                        },
+                    })
+                    .collect();
+                (request.label.clone(), rights)
             })
             .collect())
     }
 
-    /// The `label` of the one token a request asks for (RFC 9635 section 2.1.1), if it gave one.
-    fn requested_label(request: &GnapTransactionRequest) -> Option<&str> {
-        request
-            .access_token_request
-            .as_ref()?
-            .as_slice()
-            .first()?
-            .label
-            .as_deref()
+    /// Issue every token a request asks for and return the `access_token` value of the response: an object
+    /// for a request for one token, an array in request order for a request for multiple (RFC 9635 sections
+    /// 2.1.2 and 3.2.2), even when the array holds one. All or none: when one token is refused the ones
+    /// already issued are removed again.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the token inputs are one decision; a parameter struct is a follow-up"
+    )]
+    async fn issue_requested_tokens(
+        &self,
+        requests: &GnapAccessTokenRequests,
+        key_thumbprint: &Option<String>,
+        key_proof: Option<&str>,
+        key_jwk: Option<serde_json::Value>,
+        transaction_id: &str,
+        consent_owner: Option<Option<&str>>,
+        presented: Option<&GnapIssuedToken>,
+    ) -> Result<serde_json::Value> {
+        let mut issued = Vec::new();
+        for (label, rights) in Self::requested_tokens(requests)? {
+            let built = self
+                .build_access_token_response(
+                    &rights,
+                    key_thumbprint,
+                    key_proof,
+                    key_jwk.clone(),
+                    transaction_id,
+                    consent_owner,
+                    label.as_deref(),
+                    presented,
+                )
+                .await;
+            match built {
+                Ok(token) => issued.push(token),
+                Err(e) => {
+                    for token in &issued {
+                        if let Some(value) = token.get("value").and_then(|v| v.as_str()) {
+                            let _ = self.issued_tokens.remove(value).await;
+                        }
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(if requests.is_many() {
+            serde_json::Value::Array(issued.into_iter().map(serde_json::Value::Object).collect())
+        } else {
+            issued
+                .into_iter()
+                .next()
+                .map_or(serde_json::Value::Null, serde_json::Value::Object)
+        })
     }
 
     #[allow(
@@ -2259,10 +2316,9 @@ impl GnapService {
         }
 
         // The access token request is checked before anything is stored or issued (RFC 9635 section 2.1)
-        let requested = match &request.access_token_request {
-            Some(requests) => Some(Self::requested_rights(requests)?),
-            None => None,
-        };
+        if let Some(requests) = &request.access_token_request {
+            Self::requested_tokens(requests)?;
+        }
 
         // Validate client key if provided (draft §7.1)
         let key_thumbprint = self
@@ -2402,23 +2458,19 @@ impl GnapService {
             self.transactions.insert(txn).await?;
         } else {
             // No interaction required — issue token directly if access requested
-            if let Some(ref access_requests) = requested {
-                let token_obj = self
-                    .build_access_token_response(
-                        access_requests,
+            if let Some(requests) = &request.access_token_request {
+                let tokens = self
+                    .issue_requested_tokens(
+                        requests,
                         &key_thumbprint,
                         Self::key_proof_method(&request.client),
                         Self::key_jwk_value(&request.client),
                         "direct",
                         None,
-                        Self::requested_label(&request),
                         presented.as_ref(),
                     )
                     .await?;
-                response.insert(
-                    "access_token".to_string(),
-                    serde_json::Value::Object(token_obj),
-                );
+                response.insert("access_token".to_string(), tokens);
             }
 
             // If subject info was requested, include it (draft §2.2)
@@ -2708,29 +2760,21 @@ impl GnapService {
 
                 // Issue access token (the policy decides what it carries)
                 let mut refused = None;
-                let requested = match &txn.request.access_token_request {
-                    Some(requests) => Some(Self::requested_rights(requests)?),
-                    None => None,
-                };
-                if let Some(ref access_requests) = requested {
+                if let Some(requests) = &txn.request.access_token_request {
                     match self
-                        .build_access_token_response(
-                            access_requests,
+                        .issue_requested_tokens(
+                            requests,
                             &key_thumbprint,
                             Self::key_proof_method(&txn.request.client),
                             Self::key_jwk_value(&txn.request.client),
                             transaction_id,
                             Some(txn.subject_id.as_deref()),
-                            Self::requested_label(&txn.request),
                             None,
                         )
                         .await
                     {
-                        Ok(token_obj) => {
-                            response.insert(
-                                "access_token".to_string(),
-                                serde_json::Value::Object(token_obj),
-                            );
+                        Ok(tokens) => {
+                            response.insert("access_token".to_string(), tokens);
                         }
                         Err(e) => refused = Some(e),
                     }
@@ -2859,7 +2903,7 @@ impl GnapService {
             ));
         }
         if let Some(requests) = &modification.access_token_request {
-            Self::requested_rights(requests)?;
+            Self::requested_tokens(requests)?;
             txn.request.access_token_request = Some(requests.clone());
         }
         if let Some(subject) = &modification.subject {
@@ -7558,9 +7602,14 @@ mod proof_verification_tests {
         let (svc, dpop, key) = (service(), manager(), client_key());
         let cases = [
             (
-                "two tokens",
-                json!([{"access": ["a"], "label": "x"}, {"access": ["b"], "label": "y"}]),
-                "one access token",
+                "two tokens with one label",
+                json!([{"access": ["a"], "label": "x"}, {"access": ["b"], "label": "x"}]),
+                "label",
+            ),
+            (
+                "two tokens, one unlabelled",
+                json!([{"access": ["a"], "label": "x"}, {"access": ["b"]}]),
+                "label",
             ),
             (
                 "unsupported flag",
@@ -7599,6 +7648,101 @@ mod proof_verification_tests {
             .await
             .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn section_2_1_2_multiple_access_tokens_are_issued_under_their_labels() {
+        let (svc, dpop, key) = (service(), manager(), client_key());
+        let resp = send(
+            &svc,
+            &dpop,
+            &key,
+            "mt-0",
+            rfc_request(
+                &key,
+                json!([{"access": ["a"], "label": "one"}, {"access": ["b"], "label": "two"}]),
+            ),
+        )
+        .await
+        .unwrap();
+        let tokens = resp["access_token"].as_array().expect("an array");
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0]["label"], "one");
+        assert_eq!(tokens[1]["label"], "two");
+        assert_eq!(tokens[0]["access"][0], "a");
+        assert_eq!(tokens[1]["access"][0], "b");
+        assert_ne!(tokens[0]["value"], tokens[1]["value"]);
+        for t in tokens {
+            assert!(is_live(&svc, t["value"].as_str().unwrap()).await);
+        }
+        // An array of one is still an array (section 3.2.2); a single object is still an object.
+        let one = send(
+            &svc,
+            &dpop,
+            &key,
+            "mt-1",
+            rfc_request(&key, json!([{"access": ["a"], "label": "only"}])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(one["access_token"][0]["label"], "only");
+        let single = send(
+            &svc,
+            &dpop,
+            &key,
+            "mt-2",
+            rfc_request(&key, json!({"access": ["a"]})),
+        )
+        .await
+        .unwrap();
+        assert!(single["access_token"].is_object());
+    }
+
+    /// Grants every right except one of type `b`.
+    struct DenyB;
+
+    #[async_trait]
+    impl GnapAccessPolicy for DenyB {
+        async fn grant(&self, _: &str, requested: &[GnapAccessRequest]) -> Vec<GnapAccessRequest> {
+            requested
+                .iter()
+                .filter(|r| r.access_type != "b")
+                .cloned()
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn section_2_1_2_one_refused_token_leaves_no_token_of_the_request_behind() {
+        let store = Arc::new(InMemoryTokenStore::new());
+        let svc = service()
+            .with_access_policy(Arc::new(DenyB))
+            .with_token_store(store.clone());
+        let (dpop, key) = (manager(), client_key());
+        let refused = send(
+            &svc,
+            &dpop,
+            &key,
+            "mt-deny",
+            rfc_request(
+                &key,
+                json!([{"access": ["a"], "label": "one"}, {"access": ["b"], "label": "two"}]),
+            ),
+        )
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(store.count().await.unwrap(), 0);
+        // Control: the allowed token alone is issued and stored.
+        send(
+            &svc,
+            &dpop,
+            &key,
+            "mt-ok",
+            rfc_request(&key, json!([{"access": ["a"], "label": "one"}])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(store.count().await.unwrap(), 1);
     }
 
     async fn is_live(svc: &GnapService, token: &str) -> bool {
