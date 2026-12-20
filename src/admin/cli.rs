@@ -3,7 +3,7 @@
 
 use crate::admin::{
     AppState, CliCommand, ConfigAction, HealthStatus, KeyAction, KeyAlgArg, KeyKindArg,
-    MaintenanceAction, SecurityAction, ServerAction, ServerRunState, UserAction,
+    MaintenanceAction, SecurityAction, ServerAction, UserAction,
 };
 use crate::errors::{AuthError, Result};
 #[cfg(feature = "cli")]
@@ -462,17 +462,8 @@ async fn handle_config_set(
     value: String,
     hot_reload: bool,
 ) -> Result<()> {
-    println!("Setting {}={}", key.cyan(), value.yellow());
-
-    if hot_reload {
-        println!("🔄 Hot-reloading configuration...");
-        state.reload_config().await?;
-        println!("✅ Configuration updated and reloaded");
-    } else {
-        println!("⚠️ Configuration will take effect after restart");
-    }
-
-    Ok(())
+    let _ = (state, key, value, hot_reload);
+    Err(not_implemented("config set"))
 }
 
 #[cfg(feature = "cli")]
@@ -540,11 +531,7 @@ async fn handle_config_template(output: Option<String>, complete: bool) -> Resul
 
 #[cfg(feature = "cli")]
 async fn handle_config_reset() -> Result<()> {
-    println!("🔄 Resetting configuration to defaults...");
-    let spinner = create_spinner("Resetting configuration...");
-    tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-    spinner.finish_with_message("✅ Configuration reset to defaults".green().to_string());
-    Ok(())
+    Err(not_implemented("config reset"))
 }
 
 #[cfg(feature = "cli")]
@@ -559,61 +546,20 @@ async fn handle_server_action(state: AppState, action: ServerAction) -> Result<(
 
 #[cfg(feature = "cli")]
 async fn handle_server_start(state: AppState, port: Option<u16>, daemon: bool) -> Result<()> {
-    let port_num = port.unwrap_or(8080);
-    println!(
-        "🚀 Starting web server on port {}",
-        port_num.to_string().cyan()
-    );
-
-    if daemon {
-        println!("Running as daemon...");
-        // Implementation would daemonize the process
-    }
-
-    state
-        .update_server_status(ServerRunState::Running, Some(port_num))
-        .await;
-    println!("✅ Web server started successfully");
-    Ok(())
+    let _ = (state, port, daemon);
+    Err(not_implemented("server start"))
 }
 
 #[cfg(feature = "cli")]
 async fn handle_server_stop(state: AppState, force: bool) -> Result<()> {
-    println!("🛑 Stopping web server...");
-
-    if force {
-        println!("⚠️ Force stopping (may lose data)");
-    } else {
-        println!("Gracefully shutting down...");
-    }
-
-    state
-        .update_server_status(ServerRunState::Stopped, None)
-        .await;
-    println!("✅ Web server stopped");
-    Ok(())
+    let _ = (state, force);
+    Err(not_implemented("server stop"))
 }
 
 #[cfg(feature = "cli")]
 async fn handle_server_restart(state: AppState, port: Option<u16>) -> Result<()> {
-    println!("🔄 Restarting web server...");
-
-    // Stop
-    state
-        .update_server_status(ServerRunState::Stopped, None)
-        .await;
-
-    // Start with new port if provided
-    let new_port = port.unwrap_or(8080);
-    state
-        .update_server_status(ServerRunState::Running, Some(new_port))
-        .await;
-
-    println!(
-        "✅ Web server restarted on port {}",
-        new_port.to_string().cyan()
-    );
-    Ok(())
+    let _ = (state, port);
+    Err(not_implemented("server restart"))
 }
 
 #[cfg(feature = "cli")]
@@ -1819,6 +1765,61 @@ mod tests {
             custom: std::collections::HashMap::new(),
         };
         AppState::new(settings).unwrap()
+    }
+
+    /// The config and server commands that have no backing service exit non-zero, naming themselves.
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn the_unbuilt_config_and_server_commands_return_not_implemented() {
+        let commands = [
+            (
+                "config set",
+                CliCommand::Config {
+                    action: ConfigAction::Set {
+                        key: "k".into(),
+                        value: "v".into(),
+                        hot_reload: true,
+                    },
+                },
+            ),
+            (
+                "config reset",
+                CliCommand::Config {
+                    action: ConfigAction::Reset,
+                },
+            ),
+            (
+                "server start",
+                CliCommand::Server {
+                    action: ServerAction::Start {
+                        port: None,
+                        daemon: false,
+                    },
+                },
+            ),
+            (
+                "server stop",
+                CliCommand::Server {
+                    action: ServerAction::Stop { force: false },
+                },
+            ),
+            (
+                "server restart",
+                CliCommand::Server {
+                    action: ServerAction::Restart { port: None },
+                },
+            ),
+        ];
+        for (name, command) in commands {
+            let err = run_cli(security_state(Default::default()), command)
+                .await
+                .expect_err(name)
+                .to_string();
+            assert!(
+                err.contains("not implemented") && err.contains(name),
+                "{name}: {err}"
+            );
+        }
     }
 
     /// The four user-mutating commands exit non-zero, naming themselves, and change nothing.
