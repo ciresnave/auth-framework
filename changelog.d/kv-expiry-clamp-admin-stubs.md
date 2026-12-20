@@ -1,1 +1,0 @@
-**Breaking: `config set`, `config reset`, `server start`, `server stop` and `server restart` in the admin CLI return `not implemented` and exit non-zero.** The SQLite key-value store clamps an oversized TTL to the latest representable expiry, so such an entry stays live.
