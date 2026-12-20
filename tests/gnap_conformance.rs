@@ -4,9 +4,10 @@
 
 use async_trait::async_trait;
 use auth_framework::protocols::gnap::{
-    GnapAccessPolicy, GnapAccessRequest, GnapConfig, GnapJwk, GnapProof, GnapService,
+    GnapAccessPolicy, GnapAccessRequest, GnapConfig, GnapDownstreamPolicy, GnapJwk, GnapProof, GnapService,
     GnapTransactionRequest,
 };
+use auth_framework::protocols::gnap_store::GnapIssuedToken;
 use auth_framework::security::secure_jwt::{SecureJwtConfig, SecureJwtValidator};
 use auth_framework::server::security::dpop::DpopManager;
 use base64::Engine;
@@ -29,6 +30,21 @@ impl GnapAccessPolicy for GrantAll {
     async fn grant(
         &self,
         _thumbprint: &str,
+        requested: &[GnapAccessRequest],
+    ) -> Vec<GnapAccessRequest> {
+        requested.to_vec()
+    }
+}
+
+/// Derives exactly what a resource server asks for (RFC 9767 section 4), for vectors that set `downstream`.
+struct DeriveAll;
+
+#[async_trait]
+impl GnapDownstreamPolicy for DeriveAll {
+    async fn derive(
+        &self,
+        _rs_key_thumbprint: &str,
+        _presented: &GnapIssuedToken,
         requested: &[GnapAccessRequest],
     ) -> Vec<GnapAccessRequest> {
         requested.to_vec()
@@ -252,9 +268,12 @@ async fn gnap_vectors() {
             other => panic!("{id}: kind must be positive or negative, got {other:?}"),
         }
 
-        let service = GnapService::new(config_from(&v["config"]))
+        let mut service = GnapService::new(config_from(&v["config"]))
             .with_poll_wait_secs(v["config"]["poll_wait_secs"].as_u64().unwrap_or(0))
             .with_access_policy(Arc::new(GrantAll));
+        if v["config"]["downstream"].as_bool() == Some(true) {
+            service = service.with_downstream_policy(Arc::new(DeriveAll));
+        }
         let (key, other) = (client_key(), client_key());
         let mut vars: HashMap<String, String> = HashMap::new();
 
@@ -272,11 +291,20 @@ async fn gnap_vectors() {
             match step["do"].as_str().expect("step.do") {
                 "transaction" => {
                     let mut body = step["request"].clone();
+                    // `as: rs` is a resource server asking with its own key, not the client's (RFC 9767 section 4).
+                    let (signer, spare) = if step["as"].as_str() == Some("rs") {
+                        (&other, &key)
+                    } else {
+                        (&key, &other)
+                    };
                     if v["client_key"].as_str() == Some("dpop") {
                         body["client"] =
-                            serde_json::json!({"key": {"proof": "dpop", "jwk": key.jwk}});
+                            serde_json::json!({"key": {"proof": "dpop", "jwk": signer.jwk}});
                     }
-                    let header = make_header(id, proof_kind, &key, &other, "POST", URI, &jti);
+                    if let Some(parent) = subst(&vars, &step["existing_access_token"]) {
+                        body["existing_access_token"] = Value::String(parent);
+                    }
+                    let header = make_header(id, proof_kind, signer, spare, "POST", URI, &jti);
                     let request: GnapTransactionRequest = match serde_json::from_value(body) {
                         Ok(r) => r,
                         Err(e) => {

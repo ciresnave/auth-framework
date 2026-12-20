@@ -15,7 +15,7 @@ Each vector has:
   different key than the one named).
 - `steps` (optional): an ordered list, for flows of more than one request. Without it the vector is
   one `transaction` step made of its own `request`, `proof` and `expect`. Each step has `do`:
-  - `transaction`: `request`, `proof` as above; `jti` fixes the proof's `jti` (to send one proof twice).
+  - `transaction`: `request`, `proof` as above; `jti` fixes the proof's `jti` (to send one proof twice). `as: rs` signs as a resource server with its own key, and `existing_access_token` (a saved `$name`) asks for a token derived from that one (RFC 9767 section 4); a server under test needs a downstream policy (`config.downstream`).
   - `approve`: the resource owner approves at the server (not on the wire); saves `interact_ref` and `hash`.
   - `continue`: `transaction`, `token`, `interact_ref`, `interact_hash` (null to omit) and `proof`
     (`valid`, `absent`, `wrong_key`), sent to the continuation URL.

@@ -2726,6 +2726,198 @@
           }
         }
       ]
+    },
+    {
+      "id": "tok-derived-revoked-with-parent",
+      "rfc": "RFC 9767",
+      "section": "4",
+      "kind": "positive",
+      "description": "Revoking an access token also revokes the tokens derived from it, down the chain; a token outside that lineage stays active.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx",
+        "downstream": true
+      },
+      "client_key": "dpop",
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read",
+                  "actions": [
+                    "list"
+                  ]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response"
+          },
+          "save": {
+            "parent": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read",
+                  "actions": [
+                    "list"
+                  ]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response"
+          },
+          "save": {
+            "bystander": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "transaction",
+          "as": "rs",
+          "proof": "valid",
+          "existing_access_token": "$parent",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read",
+                  "actions": [
+                    "list"
+                  ]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response"
+          },
+          "save": {
+            "child": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "transaction",
+          "as": "rs",
+          "proof": "valid",
+          "existing_access_token": "$child",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read",
+                  "actions": [
+                    "list"
+                  ]
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response"
+          },
+          "save": {
+            "grandchild": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$child",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": true
+              }
+            ]
+          }
+        },
+        {
+          "do": "revoke",
+          "token": "$parent",
+          "expect": {
+            "outcome": "response"
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$parent",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$child",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$grandchild",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": false
+              }
+            ]
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$bystander",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": true
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }
