@@ -551,7 +551,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auth-framework"
-version = "0.6.0-rc379"
+version = "0.6.0-rc380"
 dependencies = [
  "actix-web",
  "aes",
@@ -610,6 +610,7 @@ dependencies = [
  "oauth-device-flows",
  "object-pool",
  "otpauth",
+ "p256",
  "parking_lot",
  "pasetors",
  "passkey",
@@ -672,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "auth-storage-sqlite"
-version = "0.6.0-rc379"
+version = "0.6.0-rc380"
 dependencies = [
  "async-trait",
  "auth-framework",
@@ -2216,6 +2217,7 @@ dependencies = [
  "digest 0.11.3",
  "ff",
  "group",
+ "hkdf",
  "hybrid-array",
  "pem-rfc7468 1.0.0",
  "pkcs8",
