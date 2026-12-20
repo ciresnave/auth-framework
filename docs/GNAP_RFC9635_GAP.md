@@ -132,7 +132,7 @@ Each slice is one PR, with a born-red test before the code, a mutation check, an
 | G5 | continuation and tokens | polling with `wait` / `too_fast`, PATCH modify, DELETE revoke grant, grant state machine, rotate and revoke with proof, key rotation, `Authorization: GNAP` parsing |
 | G6 | policy, consent, storage | policy backed by the access-control engine (AC4), consent records, storage through a trait (PersistAnt-style), not one hard-wired store |
 | G7 | HTTP and discovery | axum and actix routes, `OPTIONS` discovery (9.2), RS-first (9.1) |
-| G8 | RFC 9767 | RS connections, introspection, resource set registration, downstream tokens. Done: 3.1-3.4 (#424, #425, #472). Downstream tokens (4) done. Open: cascade revocation from the parent token, token formats (2.2) |
+| G8 | RFC 9767 | RS connections, introspection, resource set registration, downstream tokens. Done: 3.1-3.4 (#424, #425, #472). Downstream tokens (4) done, including revocation of derived tokens with their parent. Open: token formats (2.2) |
 | G9 | agents | agent principals and delegation by an account holder (below) |
 | G10 | conformance | RFC example vectors (including the 4.2.3 hash example), one test per 11.x item |
 

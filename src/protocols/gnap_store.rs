@@ -36,6 +36,7 @@ use tokio::sync::RwLock;
 ///     transaction_id: String::new(),
 ///     manage_token: None,
 ///     label: None,
+///     parent: None,
 /// };
 /// ```
 #[derive(Clone, Serialize, Deserialize)]
@@ -66,6 +67,11 @@ pub struct GnapIssuedToken {
     /// The client's label for this token (RFC 9635 2.1 `label`), echoed back at issue and rotation.
     #[serde(default)]
     pub label: Option<String>,
+    /// The management secret of the token this one was derived from (RFC 9767 section 4), so
+    /// revoking that token revokes this one. The management secret survives a rotation of the
+    /// parent, which its value does not. `None` for a token that was not derived.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 /// Whether `secret` can be the last segment of a management URI: 1 to 128 characters of the RFC 3986
@@ -96,7 +102,14 @@ impl GnapIssuedToken {
             transaction_id: transaction_id.into(),
             manage_token: None,
             label: None,
+            parent: None,
         }
+    }
+
+    /// Record the management secret of the token this one is derived from.
+    pub fn with_parent(mut self, parent: Option<String>) -> Self {
+        self.parent = parent;
+        self
     }
 
     /// Bind the token to a client key.
@@ -146,6 +159,10 @@ impl std::fmt::Debug for GnapIssuedToken {
                 .map(crate::utils::redact::redacted),
         );
         d.field("label", &self.label);
+        d.field(
+            "parent",
+            &self.parent.as_ref().map(crate::utils::redact::redacted),
+        );
         d.finish()
     }
 }
@@ -174,6 +191,10 @@ pub trait GnapTokenStore: Send + Sync {
     /// Remove every token bound to the client key with this RFC 7638 `thumbprint`; returns how
     /// many were removed. A token bound to no key is never matched.
     async fn remove_for_key(&self, thumbprint: &str) -> Result<usize>;
+
+    /// Remove every token derived, directly or through other derived tokens, from the token whose
+    /// management secret is `manage_token`; returns how many were removed.
+    async fn remove_derived_from(&self, manage_token: &str) -> Result<usize>;
 
     /// How many tokens are stored, expired ones included.
     async fn count(&self) -> Result<usize>;
@@ -281,6 +302,27 @@ impl GnapTokenStore for InMemoryTokenStore {
             .write()
             .await
             .retain(|t| t.key_thumbprint.as_deref() != Some(thumbprint)))
+    }
+
+    async fn remove_derived_from(&self, manage_token: &str) -> Result<usize> {
+        let mut maps = self.inner.write().await;
+        let mut removed = 0;
+        let mut frontier = vec![manage_token.to_string()];
+        while let Some(parent) = frontier.pop() {
+            let children: Vec<String> = maps
+                .tokens
+                .values()
+                .filter(|t| t.parent.as_deref() == Some(parent.as_str()))
+                .map(|t| t.value.clone())
+                .collect();
+            for value in children {
+                if let Some(child) = maps.take(&value) {
+                    removed += 1;
+                    frontier.extend(child.manage_token);
+                }
+            }
+        }
+        Ok(removed)
     }
 
     async fn count(&self) -> Result<usize> {
