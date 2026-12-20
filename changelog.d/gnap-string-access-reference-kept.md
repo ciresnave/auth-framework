@@ -1,0 +1,1 @@
+**Breaking: `GnapAccessRequest` has a new `reference` field.** An access right given as a string reference (RFC 9635 section 8.1) is returned as the same string in the token's `access` array, in the grant response, on rotation and on introspection; `reference` is `true` for such a right and its type is the string.
