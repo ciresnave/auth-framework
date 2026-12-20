@@ -28,7 +28,7 @@ pub use state::KeyState;
 #[cfg(feature = "key-agreement")]
 pub use store::agree;
 pub use store::{
-    FileKeyStore, KeyInfo, KeyStore, MemoryKeyStore, RevokedKey, StoreCapabilities, publish_jwks,
-    revocation_list, unix_now,
+    FileKeyStore, KeyInfo, KeyRevocation, KeyStore, MemoryKeyStore, RevocationSink, RevokedKey,
+    StoreCapabilities, publish_jwks, revocation_list, revoke_and_publish, unix_now,
 };
 pub use thumbprint::{jwk_thumbprint, jwk_thumbprint_value};
