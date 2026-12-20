@@ -1,1 +1,0 @@
-**Breaking: `GnapTokenStore` has a new required method, `remove_derived_from`, and `GnapIssuedToken` has a `parent` field.** Revoking an access token now also revokes the tokens derived from it (RFC 9767 section 4), directly or through other derived tokens, and a rotation of the parent keeps the link.
