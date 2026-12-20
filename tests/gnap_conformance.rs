@@ -324,7 +324,13 @@ async fn gnap_vectors() {
             other => panic!("{id}: kind must be positive or negative, got {other:?}"),
         }
 
+        // The server's clock starts at the real time and moves only when a step says so.
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(
+            jiff::Timestamp::now().as_second() as u64,
+        ));
+        let service_clock = Arc::clone(&clock);
         let service = GnapService::new(config_from(&v["config"]))
+            .with_clock(move || service_clock.load(std::sync::atomic::Ordering::SeqCst))
             .with_poll_wait_secs(v["config"]["poll_wait_secs"].as_u64().unwrap_or(0))
             .with_access_policy(Arc::new(GrantAll));
         let (key, other, fresh) = (client_key(), client_key(), client_key());
@@ -540,6 +546,11 @@ async fn gnap_vectors() {
                     };
                     let result = service.rotate_token_key_with_proof(&proof, &token).await;
                     finish_step(id, step, &mut vars, result);
+                }
+                "advance_clock" => {
+                    // Moves the server's clock forward by `secs` (the replayer's own proofs keep the real time).
+                    let secs = step["secs"].as_u64().expect("step.secs");
+                    clock.fetch_add(secs, std::sync::atomic::Ordering::SeqCst);
                 }
                 "introspect" => {
                     // The server's own view of a token: `active` is false for one it no longer honours.

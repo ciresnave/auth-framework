@@ -29,6 +29,9 @@ Each vector has:
     named in the body, or `other`) and `replay` (true resends the previous rotation request unchanged). The request
     is the RFC 9635 7.3.1.1 form: `old-key` signs `@method`, `@target-uri`, `content-digest` and `authorization`
     (tag `gnap`); `new-key` signs the same plus the `old-key` `signature` and `signature-input` (tag `gnap-rotate`).
+  - `advance_clock`: `secs`; moves the server's clock forward (token expiry, poll interval, `httpsig`/`jws`/`jwsd`
+    freshness). The replayer's own proofs keep the real time, and DPoP proof freshness and resource-server
+    introspection read the wall clock, so no vector depends on them.
   - `introspect`: `token`; the server's own view of a token (not on the RFC 9635 wire); the response
     has `active` true or false.
   - `hash`: `compute` and `expect_hash`; a computation a client must get right, with no server.
@@ -52,5 +55,5 @@ Rules for adding a vector:
 3. A vector that describes behaviour not yet fixed in a published release is held back until
    that release is out.
 
-Scope of suite version 11: the transaction endpoint, continuation, token rotation and revocation, the interaction hash and the RFC 9635 section 11 checks the endpoint can answer, with DPoP client-key proofs. The server under test grants whatever is requested (a permissive access policy). RFC 9767 and the remaining section 11 checks are added
+Scope of suite version 12: the transaction endpoint, continuation, token rotation and revocation, the interaction hash and the RFC 9635 section 11 checks the endpoint can answer, with DPoP client-key proofs. The server under test grants whatever is requested (a permissive access policy). RFC 9767 and the remaining section 11 checks are added
 in later versions of the suite.

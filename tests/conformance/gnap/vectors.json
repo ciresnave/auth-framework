@@ -1,6 +1,6 @@
 {
   "suite": "gnap-transaction-endpoint",
-  "suite_version": 11,
+  "suite_version": 12,
   "description": "Language-neutral conformance vectors for a GNAP authorization server's transaction endpoint (RFC 9635). Each vector is one request and a set of assertions on the outcome. A client or server in any language can replay them.",
   "vectors": [
     {
@@ -2959,6 +2959,200 @@
                 "value": false
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tok-active-until-lifetime-ends",
+      "rfc": "RFC 9635",
+      "section": "3.2.1",
+      "kind": "positive",
+      "description": "An access token is active until the lifetime the server gave it (3600 seconds in this suite) has passed: one second before the end it is still active.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token/value",
+                "op": "exists"
+              }
+            ]
+          },
+          "save": {
+            "at": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "advance_clock",
+          "secs": 3599
+        },
+        {
+          "do": "introspect",
+          "token": "$at",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": true
+              }
+            ]
+          }
+        }
+      ],
+      "client_key": "dpop"
+    },
+    {
+      "id": "tok-expired-not-active",
+      "rfc": "RFC 9635",
+      "section": "3.2.1",
+      "kind": "negative",
+      "description": "Once the lifetime has passed the server no longer honours the token: introspection reports it inactive. Control: tok-active-until-lifetime-ends, the same flow one second earlier.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token/value",
+                "op": "exists"
+              }
+            ]
+          },
+          "save": {
+            "at": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "advance_clock",
+          "secs": 3600
+        },
+        {
+          "do": "introspect",
+          "token": "$at",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": false
+              }
+            ]
+          }
+        }
+      ],
+      "client_key": "dpop"
+    },
+    {
+      "id": "tok-expired-rotate-refused",
+      "rfc": "RFC 9635",
+      "section": "6.1",
+      "kind": "negative",
+      "description": "An access token whose lifetime has passed cannot be rotated, even with a valid proof of the key it is bound to.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": {
+              "access": [
+                {
+                  "type": "read"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token/value",
+                "op": "exists"
+              }
+            ]
+          },
+          "save": {
+            "at": {
+              "pointer": "/access_token/value"
+            }
+          }
+        },
+        {
+          "do": "advance_clock",
+          "secs": 3600
+        },
+        {
+          "do": "rotate",
+          "token": "$at",
+          "proof": "valid",
+          "expect": {
+            "outcome": "error"
+          }
+        }
+      ],
+      "client_key": "dpop"
+    },
+    {
+      "id": "httpsig-stale-created-refused",
+      "rfc": "RFC 9635",
+      "section": "7.3.1",
+      "kind": "negative",
+      "description": "An httpsig request whose created time is far from the server's current time is refused. Control: the httpsig-rotate-both-keys vector, the same kind of request signed at the server's time.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "steps": [
+        {
+          "do": "advance_clock",
+          "secs": 3600
+        },
+        {
+          "do": "httpsig_issue",
+          "expect": {
+            "outcome": "error"
           }
         }
       ]
