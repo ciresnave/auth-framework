@@ -107,7 +107,11 @@ impl SqliteStorage {
 /// late. (`ttl.as_secs()` truncated the sub-second part, which made a TTL such as 1.5 s expire
 /// anywhere between 0.5 s and 1.5 s after being stored.)
 fn expires_at_secs(ttl: Duration) -> i64 {
-    let expires_ms = jiff::Timestamp::now().as_millisecond() + ttl.as_millis() as i64;
+    // A TTL too long to represent clamps to the latest representable expiry instead of wrapping.
+    let ahead = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
+    let expires_ms = jiff::Timestamp::now()
+        .as_millisecond()
+        .saturating_add(ahead);
     (expires_ms - 1).div_euclid(1000)
 }
 
@@ -556,5 +560,30 @@ mod tests {
         assert!(ttl > Duration::from_secs(590) && ttl <= Duration::from_secs(600));
         assert_eq!(storage.get_kv_ttl("k:forever").await.unwrap(), None);
         assert_eq!(storage.get_kv_ttl("k:missing").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_ttl_clamps_and_the_entry_stays_live() {
+        let storage = create_test_storage().await;
+        let huge = Duration::from_secs(u64::MAX);
+        storage.store_kv("k:huge", b"v", Some(huge)).await.unwrap();
+        assert_eq!(storage.get_kv("k:huge").await.unwrap(), Some(b"v".to_vec()));
+        assert!(
+            storage
+                .store_kv_if_absent("k:huge2", b"v", Some(huge))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            storage.get_kv("k:huge2").await.unwrap(),
+            Some(b"v".to_vec())
+        );
+        // A live entry is not taken over.
+        assert!(
+            !storage
+                .store_kv_if_absent("k:huge2", b"w", Some(huge))
+                .await
+                .unwrap()
+        );
     }
 }
