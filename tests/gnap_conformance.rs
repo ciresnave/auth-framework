@@ -92,6 +92,78 @@ fn dpop_header(signer: &ClientKey, named: &ClientKey, htm: &str, htu: &str, jti:
     format!("{si}.{sig}")
 }
 
+/// `sign` over `base` with `k` (ES256, the fixed 64-byte form), as standard base64 for an RFC 9421 `Signature`.
+fn httpsig_sign(k: &ClientKey, base: &str) -> String {
+    let b64url = jsonwebtoken::crypto::sign(base.as_bytes(), &k.signing, Algorithm::ES256).unwrap();
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(b64url)
+        .unwrap();
+    base64::engine::general_purpose::STANDARD.encode(raw)
+}
+
+/// The headers of a `POST` to `uri` with `body`, signed by `k` as an RFC 9421 `gnap` request
+/// (covering `@method`, `@target-uri`, `content-digest` and, with a token, `authorization`).
+fn httpsig_headers(k: &ClientKey, uri: &str, body: &[u8], nonce: &str) -> Vec<(String, String)> {
+    let digest = auth_framework::protocols::gnap_httpsig::content_digest_header("sha-256", body)
+        .expect("sha-256 digest");
+    let created = jiff::Timestamp::now().as_second();
+    let covered = "\"@method\" \"@target-uri\" \"content-digest\"";
+    let params = format!("({covered});created={created};nonce=\"{nonce}\";tag=\"gnap\"");
+    let base = format!(
+        "\"@method\": POST\n\"@target-uri\": {uri}\n\"content-digest\": {digest}\n\"@signature-params\": {params}"
+    );
+    vec![
+        ("Content-Digest".to_string(), digest),
+        ("Signature-Input".to_string(), format!("sig1={params}")),
+        (
+            "Signature".to_string(),
+            format!("sig1=:{}:", httpsig_sign(k, &base)),
+        ),
+    ]
+}
+
+/// The headers of a key-rotation request (RFC 9635 section 7.3.1.1): `old` signs as `old-key`, `new` as
+/// `new-key`, the second signature also covering the first signature and its input.
+fn httpsig_rotation_headers(
+    old: &ClientKey,
+    new: &ClientKey,
+    uri: &str,
+    body: &[u8],
+    token: &str,
+    nonce: &str,
+) -> Vec<(String, String)> {
+    let digest = auth_framework::protocols::gnap_httpsig::content_digest_header("sha-256", body)
+        .expect("sha-256 digest");
+    let auth = format!("GNAP {token}");
+    let created = jiff::Timestamp::now().as_second();
+    let plain = "\"@method\" \"@target-uri\" \"content-digest\" \"authorization\"";
+    let lines = format!(
+        "\"@method\": POST\n\"@target-uri\": {uri}\n\"content-digest\": {digest}\n\"authorization\": {auth}\n"
+    );
+    let old_params = format!("({plain});created={created};nonce=\"o-{nonce}\";tag=\"gnap\"");
+    let old_b64 = httpsig_sign(old, &format!("{lines}\"@signature-params\": {old_params}"));
+    let covered =
+        format!("{plain} \"signature\";key=\"old-key\" \"signature-input\";key=\"old-key\"");
+    let new_params =
+        format!("({covered});created={created};nonce=\"n-{nonce}\";tag=\"gnap-rotate\"");
+    let new_base = format!(
+        "{lines}\"signature\";key=\"old-key\": :{old_b64}:\n\"signature-input\";key=\"old-key\": {old_params}\n\"@signature-params\": {new_params}"
+    );
+    let new_b64 = httpsig_sign(new, &new_base);
+    vec![
+        ("Content-Digest".to_string(), digest),
+        ("Authorization".to_string(), auth),
+        (
+            "Signature-Input".to_string(),
+            format!("old-key={old_params}, new-key={new_params}"),
+        ),
+        (
+            "Signature".to_string(),
+            format!("old-key=:{old_b64}:, new-key=:{new_b64}:"),
+        ),
+    ]
+}
+
 fn config_from(v: &Value) -> GnapConfig {
     GnapConfig {
         enabled: v["enabled"].as_bool().expect("config.enabled"),
@@ -268,13 +340,20 @@ async fn gnap_vectors() {
             other => panic!("{id}: kind must be positive or negative, got {other:?}"),
         }
 
+        // The server's clock starts at the real time and moves only when a step says so.
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(
+            jiff::Timestamp::now().as_second() as u64,
+        ));
+        let service_clock = Arc::clone(&clock);
         let mut service = GnapService::new(config_from(&v["config"]))
+            .with_clock(move || service_clock.load(std::sync::atomic::Ordering::SeqCst))
             .with_poll_wait_secs(v["config"]["poll_wait_secs"].as_u64().unwrap_or(0))
             .with_access_policy(Arc::new(GrantAll));
         if v["config"]["downstream"].as_bool() == Some(true) {
             service = service.with_downstream_policy(Arc::new(DeriveAll));
         }
-        let (key, other) = (client_key(), client_key());
+        let (key, other, fresh) = (client_key(), client_key(), client_key());
+        let mut last_rotation: Option<Vec<(String, String)>> = None;
         let mut vars: HashMap<String, String> = HashMap::new();
 
         // A vector without `steps` is one transaction step made of its own fields.
@@ -425,6 +504,81 @@ async fn gnap_vectors() {
                         .await
                         .map(|()| serde_json::json!({}));
                     finish_step(id, step, &mut vars, result);
+                }
+                "httpsig_issue" => {
+                    // A transaction whose client key is proved by `httpsig` (RFC 9421, tag `gnap`).
+                    let body = serde_json::json!({
+                        "access_token": {"access": [{"type": "read"}]},
+                        "client": {"key": {"proof": "httpsig", "jwk": key.jwk}}
+                    });
+                    let bytes = serde_json::to_vec(&body).unwrap();
+                    let headers = httpsig_headers(&key, URI, &bytes, &jti);
+                    let borrowed: Vec<(&str, &str)> = headers
+                        .iter()
+                        .map(|(n, v)| (n.as_str(), v.as_str()))
+                        .collect();
+                    let proof = GnapProof {
+                        http_method: "POST",
+                        http_uri: URI,
+                        dpop_proof: None,
+                        expected_nonce: None,
+                        client_certificate_der: None,
+                        http_headers: &borrowed,
+                        http_body: &bytes,
+                    };
+                    let request: GnapTransactionRequest = serde_json::from_value(body).unwrap();
+                    let result = service
+                        .handle_transaction_with_proof(&dpop, &proof, request)
+                        .await;
+                    finish_step(id, step, &mut vars, result);
+                }
+                "httpsig_rotate_key" => {
+                    // Key rotation (RFC 9635 section 7.3.1.1): `old_signer` is `bound` (the token's key) or
+                    // `other`; `new_signer` is `new` (the key named in the body) or `other`. `replay` resends
+                    // the previous rotation request unchanged.
+                    let token = subst(&vars, &step["token"]).expect("step.token");
+                    let body = serde_json::to_vec(&serde_json::json!({
+                        "key": {"proof": "httpsig", "jwk": fresh.jwk}
+                    }))
+                    .unwrap();
+                    let headers = if step["replay"].as_bool() == Some(true) {
+                        last_rotation
+                            .clone()
+                            .expect("replay needs a previous rotation")
+                    } else {
+                        let old = match step["old_signer"].as_str() {
+                            Some("bound") => &key,
+                            Some("other") => &other,
+                            x => panic!("{id}: old_signer {x:?}"),
+                        };
+                        let new = match step["new_signer"].as_str() {
+                            Some("new") => &fresh,
+                            Some("other") => &other,
+                            x => panic!("{id}: new_signer {x:?}"),
+                        };
+                        httpsig_rotation_headers(old, new, URI, &body, &token, &jti)
+                    };
+                    last_rotation = Some(headers.clone());
+                    let borrowed: Vec<(&str, &str)> = headers
+                        .iter()
+                        .map(|(n, v)| (n.as_str(), v.as_str()))
+                        .collect();
+                    let proof = GnapProof {
+                        http_method: "POST",
+                        http_uri: URI,
+                        dpop_proof: None,
+                        expected_nonce: None,
+                        client_certificate_der: None,
+                        http_headers: &borrowed,
+                        http_body: &body,
+                    };
+                    let result = service.rotate_token_key_with_proof(&proof, &token).await;
+                    finish_step(id, step, &mut vars, result);
+                }
+                "advance_clock" => {
+                    // Moves the server's clock forward by `secs` (the replayer's own proofs keep the real time).
+                    let secs = step["secs"].as_u64().expect("step.secs");
+                    clock.fetch_add(secs, std::sync::atomic::Ordering::SeqCst);
                 }
                 "introspect" => {
                     // The server's own view of a token: `active` is false for one it no longer honours.
