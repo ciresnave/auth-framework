@@ -1,1 +1,0 @@
-GNAP conformance suite v12: four `httpsig` key-rotation vectors (RFC 9635 7.3.1.1) with steps `httpsig_issue` and `httpsig_rotate_key`; three token-expiry vectors and a stale-`created` `httpsig` vector with an `advance_clock` step that moves the server clock through `GnapService::with_clock`. Test vectors only; no library behaviour changes.
