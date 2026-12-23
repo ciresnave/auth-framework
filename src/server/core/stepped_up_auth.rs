@@ -1421,7 +1421,8 @@ mod tests {
         assert!(
             result
                 .matching_rules
-                .contains(&"suspicious_location".to_string())
+                .iter()
+                .any(|i: &String| i == "suspicious_location")
         );
     }
 

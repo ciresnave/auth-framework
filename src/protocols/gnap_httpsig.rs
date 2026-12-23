@@ -1970,7 +1970,7 @@ mod tests {
             rotate(&old, &new_signer, &headers, ROTATE_BODY, &mut cache()).unwrap();
         assert_eq!(first.label, "old-key");
         assert_eq!(second.label, "new-key");
-        assert!(second.covered.contains(&"signature".to_string()));
+        assert!(second.covered.iter().any(|i: &String| i == "signature"));
     }
 
     #[test]

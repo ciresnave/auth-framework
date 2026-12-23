@@ -549,7 +549,7 @@ fn detect_cycle(
     path: &mut Vec<String>,
     visited: &mut HashSet<String>,
 ) -> Option<Vec<String>> {
-    if path.contains(&role_id.to_string()) {
+    if path.iter().any(|i| i == role_id) {
         // Found cycle
         if let Some(cycle_start) = path.iter().position(|id| id == role_id) {
             return Some(path[cycle_start..].to_vec());

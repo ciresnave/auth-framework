@@ -868,6 +868,6 @@ mod tests {
         let critical_roles = identify_critical_roles(&analysis);
 
         // Should identify admin role as critical (has more permissions)
-        assert!(critical_roles.contains(&"admin".to_string()));
+        assert!(critical_roles.iter().any(|i| i == "admin"));
     }
 }

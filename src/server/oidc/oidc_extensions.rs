@@ -897,7 +897,8 @@ impl HeartManager {
         if !self
             .config
             .authorized_providers
-            .contains(&provider_id.to_string())
+            .iter()
+            .any(|i| i == provider_id)
         {
             return Err(AuthError::auth_method(
                 "heart",
@@ -1576,9 +1577,7 @@ impl SharedSignalsManager {
 
     /// Check if event type is supported
     pub fn is_event_type_supported(&self, event_type: &str) -> bool {
-        self.config
-            .supported_events
-            .contains(&event_type.to_string())
+        self.config.supported_events.iter().any(|i| i == event_type)
     }
 
     /// Validate event age against configuration
@@ -1690,7 +1689,8 @@ impl FastFedManager {
         if !self
             .config
             .trusted_partners
-            .contains(&partner_org.to_string())
+            .iter()
+            .any(|i| i == partner_org)
         {
             return Err(AuthError::auth_method(
                 "fastfed",

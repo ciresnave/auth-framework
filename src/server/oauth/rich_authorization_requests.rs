@@ -956,7 +956,7 @@ impl RarManager {
                     // Check additional fields
                     if let Some(value) = detail.additional_fields.get(field)
                         && let Some(str_value) = value.as_str()
-                        && !valid_values.contains(&str_value.to_string())
+                        && !valid_values.iter().any(|i: &String| i == str_value)
                     {
                         errors.push(format!(
                             "Invalid value '{}' for field '{}'",
@@ -1723,12 +1723,14 @@ mod tests {
         assert!(
             grant
                 .effective_scopes
-                .contains(&"file_access:read".to_string())
+                .iter()
+                .any(|i| i == "file_access:read")
         );
         assert!(
             grant
                 .effective_scopes
-                .contains(&"file_access:write".to_string())
+                .iter()
+                .any(|i| i == "file_access:write")
         );
         Ok(())
     }
@@ -1748,8 +1750,8 @@ mod tests {
             .with_type("file_access", &["read", "write"]);
 
         assert_eq!(config.supported_types.len(), 2);
-        assert!(config.supported_types.contains(&"payment".to_string()));
-        assert!(config.supported_types.contains(&"file_access".to_string()));
+        assert!(config.supported_types.iter().any(|i| i == "payment"));
+        assert!(config.supported_types.iter().any(|i| i == "file_access"));
         assert_eq!(
             config.type_action_mapping["payment"],
             vec!["initiate".to_string(), "confirm".to_string()]

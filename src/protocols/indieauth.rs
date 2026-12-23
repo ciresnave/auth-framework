@@ -643,7 +643,8 @@ mod tests {
         assert_eq!(meta.authorization_endpoint, "https://auth.example.com/auth");
         assert!(
             meta.code_challenge_methods_supported
-                .contains(&"S256".to_string())
+                .iter()
+                .any(|i| i == "S256")
         );
         let json = serde_json::to_string(&meta).unwrap();
         assert!(json.contains("issuer"));

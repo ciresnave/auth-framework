@@ -46,7 +46,7 @@ impl Roles {
 
     /// Check if a specific role is present
     pub fn contains(&self, role: &str) -> bool {
-        self.0.contains(&role.to_string())
+        self.0.iter().any(|i| i == role)
     }
 
     /// Add a role to the collection
@@ -186,7 +186,7 @@ impl Scopes {
 
     /// Check if a specific scope is present
     pub fn contains(&self, scope: &str) -> bool {
-        self.0.contains(&scope.to_string())
+        self.0.iter().any(|i| i == scope)
     }
 
     /// Add a scope to the collection
@@ -325,7 +325,7 @@ impl RedirectUris {
 
     /// Check if a specific URI is present
     pub fn contains(&self, uri: &str) -> bool {
-        self.0.contains(&uri.to_string())
+        self.0.iter().any(|i| i == uri)
     }
 
     /// Add a URI to the collection
@@ -436,7 +436,7 @@ impl GrantTypes {
 
     /// Check if a specific type is present
     pub fn contains(&self, grant_type: &str) -> bool {
-        self.0.contains(&grant_type.to_string())
+        self.0.iter().any(|i| i == grant_type)
     }
 
     /// Add a type to the collection
@@ -547,7 +547,7 @@ impl ResponseTypes {
 
     /// Check if a specific type is present
     pub fn contains(&self, response_type: &str) -> bool {
-        self.0.contains(&response_type.to_string())
+        self.0.iter().any(|i| i == response_type)
     }
 
     /// Add a type to the collection
@@ -659,7 +659,7 @@ impl Permissions {
 
     /// Check if a specific permission is present
     pub fn contains(&self, permission: &str) -> bool {
-        self.0.contains(&permission.to_string())
+        self.0.iter().any(|i| i == permission)
     }
 
     /// Add a permission to the collection
@@ -997,7 +997,7 @@ impl IpList {
 
     /// Check if a specific IP is in the list
     pub fn contains(&self, ip: &str) -> bool {
-        self.0.contains(&ip.to_string())
+        self.0.iter().any(|i| i == ip)
     }
 
     /// Add an IP to the list

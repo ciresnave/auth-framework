@@ -1223,7 +1223,7 @@ mod tests {
 
         let due = tracker.due_for_renewal().await;
         assert_eq!(due.len(), 1);
-        assert!(due.contains(&"renew-me.com".to_string()));
+        assert!(due.iter().any(|i: &String| i == "renew-me.com"));
     }
 
     #[tokio::test]

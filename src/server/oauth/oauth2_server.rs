@@ -1242,7 +1242,7 @@ impl OAuth2Server {
 
         if authorized.is_empty() {
             // Check if user has at least read permission for default scope
-            if user_permissions.contains(&"read".to_string()) {
+            if user_permissions.iter().any(|i: &String| i == "read") {
                 authorized.push("read".to_string());
             } else {
                 return Err(AuthError::auth_method(
