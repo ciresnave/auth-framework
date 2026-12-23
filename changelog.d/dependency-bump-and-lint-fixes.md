@@ -1,1 +1,0 @@
-Dependency bump and lint fixes: `orion` is updated from 0.18.1 to 0.18.2 (taken by `pasetors`), `axios` in the JavaScript SDK is updated to 1.23.0, and the `clippy::unnecessary_to_owned` lints reported by the beta toolchain are fixed by comparing with `iter().any(|i| i == value)` instead of building an owned `String` for `contains`; behaviour is unchanged.
