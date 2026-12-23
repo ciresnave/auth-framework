@@ -4,8 +4,8 @@
 
 use async_trait::async_trait;
 use auth_framework::protocols::gnap::{
-    GnapAccessPolicy, GnapAccessRequest, GnapConfig, GnapDownstreamPolicy, GnapJwk, GnapProof, GnapService,
-    GnapTransactionRequest,
+    GnapAccessPolicy, GnapAccessRequest, GnapConfig, GnapDownstreamPolicy, GnapJwk, GnapProof,
+    GnapService, GnapTransactionRequest,
 };
 use auth_framework::protocols::gnap_store::GnapIssuedToken;
 use auth_framework::security::secure_jwt::{SecureJwtConfig, SecureJwtValidator};
@@ -349,6 +349,10 @@ async fn gnap_vectors() {
             .with_clock(move || service_clock.load(std::sync::atomic::Ordering::SeqCst))
             .with_poll_wait_secs(v["config"]["poll_wait_secs"].as_u64().unwrap_or(0))
             .with_access_policy(Arc::new(GrantAll));
+        assert!(
+            v["config"]["downstream"].is_null() || v["config"]["downstream"].is_boolean(),
+            "{id}: config.downstream must be a boolean"
+        );
         if v["config"]["downstream"].as_bool() == Some(true) {
             service = service.with_downstream_policy(Arc::new(DeriveAll));
         }
@@ -371,10 +375,10 @@ async fn gnap_vectors() {
                 "transaction" => {
                     let mut body = step["request"].clone();
                     // `as: rs` is a resource server asking with its own key, not the client's (RFC 9767 section 4).
-                    let (signer, spare) = if step["as"].as_str() == Some("rs") {
-                        (&other, &key)
-                    } else {
-                        (&key, &other)
+                    let (signer, spare) = match step["as"].as_str() {
+                        Some("rs") => (&other, &key),
+                        None | Some("client") => (&key, &other),
+                        Some(bad) => panic!("{id}: unknown step.as {bad}"),
                     };
                     if v["client_key"].as_str() == Some("dpop") {
                         body["client"] =

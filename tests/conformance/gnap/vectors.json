@@ -3236,7 +3236,14 @@
             }
           },
           "expect": {
-            "outcome": "response"
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token/value",
+                "op": "not_equals_saved",
+                "value": "$parent"
+              }
+            ]
           },
           "save": {
             "child": {
@@ -3262,7 +3269,19 @@
             }
           },
           "expect": {
-            "outcome": "response"
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token/value",
+                "op": "not_equals_saved",
+                "value": "$parent"
+              },
+              {
+                "path": "/access_token/value",
+                "op": "not_equals_saved",
+                "value": "$child"
+              }
+            ]
           },
           "save": {
             "grandchild": {
@@ -3272,7 +3291,49 @@
         },
         {
           "do": "introspect",
+          "token": "$parent",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": true
+              }
+            ]
+          }
+        },
+        {
+          "do": "introspect",
           "token": "$child",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": true
+              }
+            ]
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$grandchild",
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/active",
+                "op": "equals",
+                "value": true
+              }
+            ]
+          }
+        },
+        {
+          "do": "introspect",
+          "token": "$bystander",
           "expect": {
             "outcome": "response",
             "assert": [
