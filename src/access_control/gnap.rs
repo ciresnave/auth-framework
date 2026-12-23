@@ -113,6 +113,8 @@ impl EngineGnapPolicy {
                     } else {
                         locs
                     },
+                    // A right given as a string reference stays a reference.
+                    reference: req.reference && req.actions.is_empty() && req.locations.is_empty(),
                     // The engine decides (action, location) pairs only. The datatypes, identifier and privileges the
                     // client asked for (RFC 9635 8.2) are not decided by it, so the granted right carries none of
                     // them: copying a client's word into a token would grant what nothing decided.
@@ -179,6 +181,35 @@ mod tests {
             ..req("doc", &["write"], &["doc:1"])
         };
         assert!(policy.grant_sync("tp-alice", &[denied]).is_empty());
+    }
+
+    /// A right given as a string reference (RFC 9635 8.1) that the engine grants is returned as a reference.
+    #[test]
+    fn a_granted_string_reference_stays_a_reference() {
+        let (policy, engine) = setup();
+        engine
+            .write()
+            .unwrap()
+            .add_grant(Grant::new(
+                "g4",
+                "alice",
+                "read",
+                WHOLE_SCOPE,
+                Effect::Allow,
+            ))
+            .unwrap();
+        let asked = GnapAccessRequest {
+            access_type: "read".into(),
+            reference: true,
+            ..Default::default()
+        };
+        let granted = policy.grant_sync("tp-alice", std::slice::from_ref(&asked));
+        assert_eq!(granted.len(), 1);
+        assert!(granted[0].reference, "{:?}", granted[0]);
+        // control: the same right asked for as an object stays an object
+        let object = policy.grant_sync("tp-alice", &[req("read", &[], &[])]);
+        assert_eq!(object.len(), 1);
+        assert!(!object[0].reference);
     }
 
     fn key(r: &GnapAccessRequest) -> (String, Vec<String>, Vec<String>) {
