@@ -578,7 +578,7 @@ impl OidcErrorManager {
         if let Some(required_acr) = &requirements.acr_values {
             match performed_acr {
                 Some(acr) => {
-                    if !required_acr.contains(&acr.to_string()) {
+                    if !required_acr.iter().any(|i: &String| i == acr) {
                         return Err(AuthError::validation(
                             "Authentication context class requirements not met",
                         ));

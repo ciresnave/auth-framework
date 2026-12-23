@@ -384,8 +384,8 @@ impl SpiffeTrustManager {
         policies.iter().any(|p| {
             (p.source == source_uri || p.source == "*")
                 && (p.destination == dest_uri || p.destination == "*")
-                && (p.allowed_actions.contains(&action.to_string())
-                    || p.allowed_actions.contains(&"*".to_string()))
+                && (p.allowed_actions.iter().any(|i: &String| i == action)
+                    || p.allowed_actions.iter().any(|i: &String| i == "*"))
         })
     }
 

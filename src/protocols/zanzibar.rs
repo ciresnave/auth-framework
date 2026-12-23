@@ -744,8 +744,8 @@ mod tests {
 
         let viewers = store.expand("document:readme", "viewer").await.unwrap();
         assert_eq!(viewers.len(), 2);
-        assert!(viewers.contains(&"user:alice".to_string()));
-        assert!(viewers.contains(&"user:bob".to_string()));
+        assert!(viewers.iter().any(|i: &String| i == "user:alice"));
+        assert!(viewers.iter().any(|i: &String| i == "user:bob"));
     }
 
     // ── Delete tuple ────────────────────────────────────────────

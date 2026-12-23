@@ -1073,7 +1073,7 @@ impl AdvancedTokenExchangeManager {
                 Ok(token_claims) => {
                     // Use JWT claims for enhanced policy decisions
                     if let Some(iss) = token_claims.get("iss").and_then(|v| v.as_str())
-                        && !self.config.trusted_issuers.contains(&iss.to_string())
+                        && !self.config.trusted_issuers.iter().any(|i| i == iss)
                     {
                         return Err(AuthError::InvalidRequest(format!(
                             "Token issued by untrusted issuer: {}",
