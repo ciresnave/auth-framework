@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 0.6.0-rc385 -- **Breaking: `GnapAccessRequest` has a new `reference` field.** An access right given as a string reference (RFC 9635 section 8.1) is returned as the same string in the token's `access` array, in the grant response, on rotation and on introspection; `reference` is `true` for such a right and its type is the string.
 - 0.6.0-rc384 -- GNAP conformance suite v12: four `httpsig` key-rotation vectors (RFC 9635 7.3.1.1) with steps `httpsig_issue` and `httpsig_rotate_key`; three token-expiry vectors and a stale-`created` `httpsig` vector with an `advance_clock` step that moves the server clock through `GnapService::with_clock`. Test vectors only; no library behaviour changes.
 - 0.6.0-rc383 -- **Breaking: `GnapTokenStore` has a new required method, `remove_derived_from`, and `GnapIssuedToken` has a `parent` field.** Revoking an access token now also revokes the tokens derived from it (RFC 9767 section 4), directly or through other derived tokens, and a rotation of the parent keeps the link.
 - 0.6.0-rc382 -- Revoking a key can now publish the fact: `keys::RevocationSink` receives a `KeyRevocation` (kid, kind, algorithm, thumbprint, time) from `keys::revoke_and_publish` and from `GnapService::revoke_client_key_by_kid` when a sink is set with `GnapService::with_revocation_sink`. The key is revoked and its grants are removed before the sink is called; a sink error is returned and does not undo either.
