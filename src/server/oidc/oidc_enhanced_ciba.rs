@@ -1169,7 +1169,7 @@ impl EnhancedCibaManager {
         };
 
         // Generate ID token if openid scope requested
-        let id_token = if request.scopes.contains(&"openid".to_string()) {
+        let id_token = if request.scopes.iter().any(|i| i == "openid") {
             let id_claims = SecureJwtClaims {
                 sub: subject.clone(),
                 iss: self.config.issuer.clone(),

@@ -1,0 +1,1 @@
+Dependency bump and lint fixes: `orion` is updated from 0.18.1 to 0.18.2 (taken by `pasetors`), and the `clippy::unnecessary_to_owned` lints reported by the beta toolchain are fixed by comparing with `iter().any(|i| i == value)` instead of building an owned `String` for `contains`; behaviour is unchanged.

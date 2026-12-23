@@ -606,7 +606,7 @@ mod users_api_tests {
             "login response must include non-empty roles"
         );
         assert!(
-            login_data.user.roles.contains(&"viewer".to_string()),
+            login_data.user.roles.iter().any(|i: &String| i == "viewer"),
             "login response must include the assigned viewer role"
         );
     }

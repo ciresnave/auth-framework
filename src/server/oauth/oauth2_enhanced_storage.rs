@@ -207,11 +207,11 @@ impl EnhancedClientCredentials {
     }
 
     pub fn has_scope(&self, scope: &str) -> bool {
-        self.allowed_scopes.contains(&scope.to_string())
+        self.allowed_scopes.iter().any(|i| i == scope)
     }
 
     pub fn supports_grant_type(&self, grant_type: &str) -> bool {
-        self.grant_types.contains(&grant_type.to_string())
+        self.grant_types.iter().any(|i| i == grant_type)
     }
 }
 

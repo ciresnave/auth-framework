@@ -959,7 +959,7 @@ impl PermissionChecker {
     ) -> Result<bool> {
         // Check if any parent resource has a wildcard permission that applies
         for (parent_resource, children) in hierarchy {
-            if children.contains(&resource.to_string()) {
+            if children.iter().any(|i: &String| i == resource) {
                 // Check for wildcard permission on parent (e.g., "projects.*" covering "documents")
                 let wildcard_permission = Permission::new(action, format!("{}.*", parent_resource));
                 if self
@@ -995,7 +995,7 @@ impl PermissionChecker {
     ) -> Result<bool> {
         // Find direct parent resources
         for (parent_resource, children) in hierarchy {
-            if children.contains(&resource.to_string()) {
+            if children.iter().any(|i: &String| i == resource) {
                 // Check if user has the exact permission on the parent resource, OR any
                 // higher-privilege action that implies the required action (e.g. "manage"
                 // implies "read" and "write").

@@ -19,7 +19,11 @@ async fn test_basic_manager_trait_implementation() {
     // Test trait methods
     let supported_types = manager.supported_subject_token_types();
     assert!(!supported_types.is_empty());
-    assert!(supported_types.contains(&"urn:ietf:params:oauth:token-type:jwt".to_string()));
+    assert!(
+        supported_types
+            .iter()
+            .any(|i| i == "urn:ietf:params:oauth:token-type:jwt")
+    );
 
     let capabilities = manager.capabilities();
     assert_eq!(capabilities.complexity_level, ServiceComplexityLevel::Basic);
@@ -47,7 +51,11 @@ async fn test_advanced_manager_trait_implementation() {
             // Test trait methods if manager creation succeeds
             let supported_types = manager.supported_subject_token_types();
             assert!(!supported_types.is_empty());
-            assert!(supported_types.contains(&"urn:ietf:params:oauth:token-type:jwt".to_string()));
+            assert!(
+                supported_types
+                    .iter()
+                    .any(|i: &String| i == "urn:ietf:params:oauth:token-type:jwt")
+            );
 
             let capabilities = manager.capabilities();
             assert_eq!(

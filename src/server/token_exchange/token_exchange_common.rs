@@ -139,7 +139,7 @@ impl ValidationUtils {
 
     /// Validate token type against supported types
     pub fn validate_token_type(token_type: &str, supported_types: &[String]) -> Result<()> {
-        if !supported_types.contains(&token_type.to_string()) {
+        if !supported_types.iter().any(|i| i == token_type) {
             return Err(AuthError::InvalidRequest(format!(
                 "Unsupported token type: {}",
                 token_type
