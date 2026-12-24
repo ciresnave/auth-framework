@@ -1,1 +1,0 @@
-Conformance: a GNAP vector (`tok-derived-revoked-with-parent`, RFC 9767 section 4) pins that revoking an access token revokes the tokens derived from it, grandchildren included, while an unrelated token stays active; the replayer gains `as: rs` and `existing_access_token` step fields.
