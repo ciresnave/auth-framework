@@ -1,0 +1,1 @@
+Conformance: a GNAP vector (`access-string-reference-kept`, RFC 9635 section 8.1) pins that a string access reference in a request comes back as the same string in the issued token's access array, which main has done since #580.
