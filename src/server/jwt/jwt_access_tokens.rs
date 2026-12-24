@@ -339,7 +339,8 @@ impl JwtAccessTokenValidator {
     /// Check if JWT access token has specific scope
     pub fn has_scope(&self, claims: &JwtAccessTokenClaims, required_scope: &str) -> bool {
         self.extract_scopes(claims)
-            .contains(&required_scope.to_string())
+            .iter()
+            .any(|i| i == required_scope)
     }
 
     /// Validate audience claim against expected audiences

@@ -687,7 +687,7 @@ impl<S: AuthStorage + ?Sized> OidcProvider<S> {
 
         // SEC-M4: Validate all requested scopes against server's supported scopes
         for scope in request.scope.split_whitespace() {
-            if !self.config.scopes_supported.contains(&scope.to_string()) {
+            if !self.config.scopes_supported.iter().any(|i| i == scope) {
                 return Err(AuthError::auth_method(
                     "oidc",
                     format!("Unsupported scope '{}'", scope),
@@ -1019,7 +1019,7 @@ impl<S: AuthStorage + ?Sized> OidcProvider<S> {
         // Enhanced security: Validate against registered URIs
         match self.get_client_registered_post_logout_uris(client_id).await {
             Ok(registered_uris) => {
-                let is_registered = registered_uris.contains(&uri.to_string());
+                let is_registered = registered_uris.iter().any(|i: &String| i == uri);
                 if !is_registered {
                     tracing::warn!(
                         "Rejected unregistered post-logout redirect URI for client {}: {}",
@@ -1575,7 +1575,8 @@ mod tests {
             provider
                 .config
                 .scopes_supported
-                .contains(&"openid".to_string())
+                .iter()
+                .any(|i: &String| i == "openid")
         );
     }
 
@@ -1589,11 +1590,17 @@ mod tests {
             discovery.authorization_endpoint,
             "https://auth.example.com/oidc/authorize"
         );
-        assert!(discovery.scopes_supported.contains(&"openid".to_string()));
+        assert!(
+            discovery
+                .scopes_supported
+                .iter()
+                .any(|i: &String| i == "openid")
+        );
         assert!(
             discovery
                 .response_types_supported
-                .contains(&"code".to_string())
+                .iter()
+                .any(|i: &String| i == "code")
         );
     }
 
@@ -1771,8 +1778,13 @@ mod tests {
     fn test_oidc_config_default() {
         let config = OidcConfig::default();
         assert_eq!(config.issuer, "https://auth.example.com");
-        assert!(config.scopes_supported.contains(&"openid".to_string()));
-        assert!(config.claims_supported.contains(&"sub".to_string()));
+        assert!(
+            config
+                .scopes_supported
+                .iter()
+                .any(|i: &String| i == "openid")
+        );
+        assert!(config.claims_supported.iter().any(|i: &String| i == "sub"));
         assert_eq!(config.subject_types_supported, vec![SubjectType::Public]);
     }
 }

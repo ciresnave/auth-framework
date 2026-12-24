@@ -1300,7 +1300,7 @@ impl FederationOrchestratorImpl {
                     false
                 }
             }
-            "scope" => request.scopes.contains(&right.to_string()),
+            "scope" => request.scopes.iter().any(|i| i == right),
             _ => {
                 tracing::warn!("Unknown condition field: {}", left);
                 false

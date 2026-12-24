@@ -1,6 +1,6 @@
 {
   "name": "@authframework/js-sdk",
-  "version": "0.6.0-rc384",
+  "version": "0.6.0-rc386",
   "description": "Official JavaScript/TypeScript SDK for AuthFramework REST API",
   "main": "dist/index.cjs.js",
   "types": "dist/index.d.ts",
@@ -65,7 +65,7 @@
     "typescript": "^5.2.2"
   },
   "dependencies": {
-    "axios": "^1.20.0"
+    "axios": "^1.23.0"
   },
   "engines": {
     "node": ">=16.0.0"

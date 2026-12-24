@@ -984,7 +984,7 @@ mod tests {
         let data = mgr.storage.get_kv("rbac:user_roles:u2").await.unwrap();
         assert!(data.is_some());
         let roles: Vec<String> = serde_json::from_slice(&data.unwrap()).unwrap();
-        assert!(roles.contains(&"writer".to_string()));
+        assert!(roles.iter().any(|i| i == "writer"));
     }
 
     #[tokio::test]
@@ -1147,8 +1147,8 @@ mod tests {
         mgr.assign_role("u8", "a").await.unwrap();
         mgr.assign_role("u8", "b").await.unwrap();
         let roles = mgr.list_user_roles("u8").await.unwrap();
-        assert!(roles.contains(&"a".to_string()));
-        assert!(roles.contains(&"b".to_string()));
+        assert!(roles.iter().any(|i: &String| i == "a"));
+        assert!(roles.iter().any(|i: &String| i == "b"));
     }
 
     #[tokio::test]

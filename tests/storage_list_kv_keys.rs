@@ -29,7 +29,7 @@ async fn assert_lists_prefix<S: AuthStorage>(storage: &S, name: &str) {
     let mut all = storage.list_kv_keys("").await.unwrap();
     all.sort();
     assert!(
-        all.contains(&"q:c".to_string()) && all.contains(&"p:a".to_string()),
+        all.iter().any(|i: &String| i == "q:c") && all.iter().any(|i: &String| i == "p:a"),
         "{name}: empty prefix lists every KV key, got {all:?}"
     );
 

@@ -814,7 +814,8 @@ mod tests {
         );
         assert!(
             meta.grant_types_supported
-                .contains(&"urn:ietf:params:oauth:grant-type:uma-ticket".to_string())
+                .iter()
+                .any(|i| i == "urn:ietf:params:oauth:grant-type:uma-ticket")
         );
     }
 

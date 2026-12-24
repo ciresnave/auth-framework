@@ -113,7 +113,11 @@ impl std::fmt::Debug for GnapExistingToken {
 }
 
 /// Description of a single access right being requested
+///
+/// An access right given as a string reference (RFC 9635 section 8.1) has `reference` set and its type
+/// is that string; it serializes back to the bare string and a bare string deserializes to it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(from = "GnapAccessWire", into = "GnapAccessWire")]
 pub struct GnapAccessRequest {
     /// Type of access (e.g. "read", "write", or an API-specific identifier)
     #[serde(rename = "type")]
@@ -133,6 +137,76 @@ pub struct GnapAccessRequest {
     /// Privileges at the resource (section 8.2 `privileges`); empty when the request gave none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub privileges: Vec<String>,
+    /// The right was given as a string reference (section 8.1): `access_type` is that string and the
+    /// other fields are empty.
+    #[serde(skip)]
+    pub reference: bool,
+}
+
+/// The wire forms of [`GnapAccessRequest`]: a reference string or an object.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum GnapAccessWire {
+    Reference(String),
+    Object(GnapAccessObjectWire),
+}
+
+#[derive(Serialize, Deserialize)]
+struct GnapAccessObjectWire {
+    #[serde(rename = "type")]
+    access_type: String,
+    #[serde(default)]
+    actions: Vec<String>,
+    #[serde(default)]
+    locations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    datatypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identifier: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    privileges: Vec<String>,
+}
+
+impl From<GnapAccessWire> for GnapAccessRequest {
+    fn from(wire: GnapAccessWire) -> Self {
+        match wire {
+            GnapAccessWire::Reference(reference) => Self {
+                access_type: reference,
+                reference: true,
+                ..Self::default()
+            },
+            GnapAccessWire::Object(o) => Self {
+                access_type: o.access_type,
+                actions: o.actions,
+                locations: o.locations,
+                datatypes: o.datatypes,
+                identifier: o.identifier,
+                privileges: o.privileges,
+                reference: false,
+            },
+        }
+    }
+}
+
+impl From<GnapAccessRequest> for GnapAccessWire {
+    fn from(right: GnapAccessRequest) -> Self {
+        let bare = right.actions.is_empty()
+            && right.locations.is_empty()
+            && right.datatypes.is_empty()
+            && right.identifier.is_none()
+            && right.privileges.is_empty();
+        if right.reference && bare {
+            return Self::Reference(right.access_type);
+        }
+        Self::Object(GnapAccessObjectWire {
+            access_type: right.access_type,
+            actions: right.actions,
+            locations: right.locations,
+            datatypes: right.datatypes,
+            identifier: right.identifier,
+            privileges: right.privileges,
+        })
+    }
 }
 
 impl From<Vec<GnapAccessRequest>> for GnapAccessTokenRequests {
@@ -143,6 +217,14 @@ impl From<Vec<GnapAccessRequest>> for GnapAccessTokenRequests {
             access: rights
                 .into_iter()
                 .map(|right| {
+                    let bare = right.actions.is_empty()
+                        && right.locations.is_empty()
+                        && right.datatypes.is_empty()
+                        && right.identifier.is_none()
+                        && right.privileges.is_empty();
+                    if right.reference && bare {
+                        return GnapAccess::Reference(right.access_type);
+                    }
                     GnapAccess::Object(GnapAccessObject {
                         access_type: right.access_type,
                         actions: non_empty(right.actions),
@@ -1973,8 +2055,7 @@ impl GnapService {
             .map(|access| match access {
                 GnapAccess::Reference(reference) => GnapAccessRequest {
                     access_type: reference.clone(),
-                    actions: Vec::new(),
-                    locations: Vec::new(),
+                    reference: true,
                     ..GnapAccessRequest::default()
                 },
                 GnapAccess::Object(object) => GnapAccessRequest {
@@ -1984,6 +2065,7 @@ impl GnapService {
                     datatypes: object.datatypes.clone().unwrap_or_default(),
                     identifier: object.identifier.clone(),
                     privileges: object.privileges.clone().unwrap_or_default(),
+                    reference: false,
                 },
             })
             .collect())
@@ -6547,6 +6629,49 @@ mod tests {
         };
         let resp = service.handle_transaction(req).await.unwrap();
         resp["access_token"]["value"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn section_8_1_a_string_access_reference_is_carried_back_as_the_same_string() {
+        let service = test_service();
+        let req: GnapTransactionRequest = serde_json::from_value(serde_json::json!({
+            "client": serde_json::to_value(test_client_info(test_ec_jwk())).unwrap(),
+            "access_token": { "access": ["dolphin-metadata", { "type": "read" }] }
+        }))
+        .unwrap();
+        let resp = service.handle_transaction(req).await.unwrap();
+        let access = &resp["access_token"]["access"];
+        assert_eq!(access[0], "dolphin-metadata");
+        assert_eq!(access[1]["type"], "read");
+        // The stored token keeps the same shape, so introspection and rotation return the string too.
+        let token = resp["access_token"]["value"].as_str().unwrap();
+        let introspected = service.introspect_token(token).await.unwrap().unwrap();
+        assert_eq!(introspected["access"][0], "dolphin-metadata");
+        let rotated = service.rotate_token(token).await.unwrap();
+        assert_eq!(rotated["access"][0], "dolphin-metadata");
+        assert_eq!(rotated["access"][1]["type"], "read");
+    }
+
+    #[test]
+    fn a_reference_with_other_fields_is_written_as_an_object_and_a_bare_one_as_a_string() {
+        let bare = GnapAccessRequest {
+            access_type: "dolphin-metadata".into(),
+            reference: true,
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&bare).unwrap(), "dolphin-metadata");
+        let with_actions = GnapAccessRequest {
+            actions: vec!["read".into()],
+            ..bare.clone()
+        };
+        let v = serde_json::to_value(&with_actions).unwrap();
+        assert_eq!(v["type"], "dolphin-metadata");
+        assert_eq!(v["actions"][0], "read");
+        // the request conversion keeps a bare reference a reference
+        let GnapAccessTokenRequests::One(one) = GnapAccessTokenRequests::from(vec![bare]) else {
+            panic!("one token request expected");
+        };
+        assert!(matches!(&one.access[0], GnapAccess::Reference(r) if r == "dolphin-metadata"));
     }
 
     #[tokio::test]

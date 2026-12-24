@@ -2255,7 +2255,7 @@ mod tests {
             .await
             .unwrap();
         let roles = mgr.get_user_roles(&id).await.unwrap();
-        assert!(roles.contains(&"user".to_string()));
+        assert!(roles.iter().any(|i: &String| i == "user"));
     }
 
     #[tokio::test]

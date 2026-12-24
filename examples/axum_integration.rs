@@ -228,7 +228,7 @@ async fn profile_handler(user: AuthenticatedUser) -> impl IntoResponse {
 
 /// Admin-only endpoint: checks for the "admin" role in the verified token.
 async fn admin_handler(State(auth): State<AppState>, user: AuthenticatedUser) -> impl IntoResponse {
-    if !user.roles.contains(&"admin".to_string()) {
+    if !user.roles.iter().any(|i| i == "admin") {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "admin role required" })),

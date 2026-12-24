@@ -159,7 +159,7 @@ impl MultipleResponseTypesManager {
         }
 
         // Specific validation rules for combinations
-        if types.contains(&"token".to_string()) || types.contains(&"id_token".to_string()) {
+        if types.iter().any(|i| i == "token") || types.iter().any(|i| i == "id_token") {
             // Implicit flow requirements - should have nonce for id_token
             // This will be validated at the authorization level
         }

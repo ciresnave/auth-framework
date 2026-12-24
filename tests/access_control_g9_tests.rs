@@ -94,7 +94,8 @@ fn rotate_key_swaps_atomically() {
         r.get("bot")
             .unwrap()
             .revoked_keys
-            .contains(&"tp-bot".to_string())
+            .iter()
+            .any(|i| i == "tp-bot")
     );
 }
 
