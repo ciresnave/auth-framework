@@ -1,0 +1,1 @@
+Conformance: four GNAP vectors (`tok-multi-*`, RFC 9635 sections 2.1.2 and 3.2.2) pin a request for multiple labelled access tokens: an array in comes back as an array out in request order, a single-entry array stays an array, a missing label with several tokens is refused, and a duplicate label is refused; the replayer gains the `not_equals_at` assert op.
