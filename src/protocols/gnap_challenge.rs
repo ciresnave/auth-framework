@@ -6,8 +6,8 @@
 //! MUST call [`GnapChallenge::check_referrer`] before using it. A compromised RS can point a client
 //! at another AS (section 11.37), so a client that can be told its AS in advance should prefer that.
 //!
-//! The `access` reference is carried as an opaque string. This crate's authorization server does
-//! not yet accept a string access reference in a grant request (section 8.1).
+//! The `access` reference is carried as an opaque string. The authorization server accepts a string
+//! access reference in a grant request and returns it unchanged (section 8.1).
 
 use crate::errors::{AuthError, Result};
 use crate::protocols::gnap_http::GnapHttpResponse;
