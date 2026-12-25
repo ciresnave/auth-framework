@@ -2251,7 +2251,7 @@ impl GnapService {
         // Include manage URI for token lifecycle operations
         token_obj.insert(
             "manage".to_string(),
-            serde_json::Value::String(self.manage_uri(issued_manage.as_deref())),
+            self.manage_object(issued_manage.as_deref()),
         );
 
         // No `key` field: the token is bound to the key the client presented, which RFC 9635 section 3.2.1
@@ -3321,6 +3321,46 @@ impl GnapService {
         self.absolute_on_origin(path)
     }
 
+    /// The `manage` field of an access token (RFC 9635 section 3.2.1): the management URI and, for a token
+    /// that has a manage secret, an `access_token` object whose `value` is that secret. The secret is also
+    /// part of the URI, so a request to the URI keeps working with the token's own value.
+    fn manage_object(&self, manage_token: Option<&str>) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        m.insert(
+            "uri".into(),
+            serde_json::Value::String(self.manage_uri(manage_token)),
+        );
+        if let Some(secret) = manage_token.filter(|s| is_valid_manage_secret(s)) {
+            m.insert(
+                "access_token".into(),
+                serde_json::json!({ "value": secret }),
+            );
+        }
+        serde_json::Value::Object(m)
+    }
+
+    /// The access token a management credential stands for. `presented` is either the token's own value
+    /// (returned as it is) or the `manage.access_token.value` secret `manage_token` of the management URI
+    /// it is sent to, which stands for the token's current value. `None` when it names no token.
+    /// This only identifies the token: its key proof is still required.
+    pub async fn manage_credential_token(
+        &self,
+        manage_token: &str,
+        presented: &str,
+    ) -> Result<Option<String>> {
+        if presented == manage_token {
+            return Ok(self
+                .issued_tokens
+                .get_by_manage_token(manage_token)
+                .await?
+                .map(|t| t.value));
+        }
+        Ok(self
+            .manage_secret_names(manage_token, presented)
+            .await?
+            .then(|| presented.to_string()))
+    }
+
     /// `path` on the origin of the interaction base URL, when there is one.
     fn absolute_on_origin(&self, path: String) -> String {
         let origin = self
@@ -3659,7 +3699,7 @@ impl GnapService {
         );
         token_obj.insert(
             "manage".to_string(),
-            serde_json::Value::String(self.manage_uri(new_token.manage_token.as_deref())),
+            self.manage_object(new_token.manage_token.as_deref()),
         );
         let access_json: Vec<serde_json::Value> = old
             .access

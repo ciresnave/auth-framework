@@ -138,22 +138,25 @@ impl GnapAsHttp {
 
     /// Resolve the URL a management request is proved against. With a manage secret, the presented token
     /// must be the one that secret names; the proof is then bound to that token's own URI.
+    ///
+    /// Returns the URL and the access token value the request is about: with a manage secret the credential
+    /// may be the secret itself (`manage.access_token.value`), which stands for the token's current value.
     async fn manage_target(
         &self,
         secret: Option<&str>,
         token: &str,
-    ) -> Result<String, GnapHttpResponse> {
+    ) -> Result<(String, String), GnapHttpResponse> {
         let Some(secret) = secret else {
             // A token with a per-token URI is managed there only: its proof is bound to that URI.
             return match self.service.requires_manage_secret(token).await {
-                Ok(false) => Ok(self.manage_url.clone()),
+                Ok(false) => Ok((self.manage_url.clone(), token.to_string())),
                 Ok(true) => Err(GnapHttpResponse::empty(404, Vec::new())),
                 Err(e) => Err(refuse(&e)),
             };
         };
-        match self.service.manage_secret_names(secret, token).await {
-            Ok(true) => Ok(format!("{}/{secret}", self.manage_url)),
-            Ok(false) => Err(GnapHttpResponse::empty(404, Vec::new())),
+        match self.service.manage_credential_token(secret, token).await {
+            Ok(Some(value)) => Ok((format!("{}/{secret}", self.manage_url), value)),
+            Ok(None) => Err(GnapHttpResponse::empty(404, Vec::new())),
             Err(e) => Err(refuse(&e)),
         }
     }
@@ -288,10 +291,11 @@ impl GnapAsHttp {
         let Some(token) = gnap_token(req) else {
             return unauthorized();
         };
-        let url = match self.manage_target(secret, token).await {
+        let (url, token) = match self.manage_target(secret, token).await {
             Ok(u) => u,
             Err(r) => return r,
         };
+        let token = token.as_str();
         let headers = header_pairs(req);
         let proof = proof_for(req, &url, &headers);
         // A rotation request with content asks for a new key (RFC 9635 section 6.1.1); with none, a new value.
@@ -315,10 +319,11 @@ impl GnapAsHttp {
         let Some(token) = gnap_token(req) else {
             return unauthorized();
         };
-        let url = match self.manage_target(secret, token).await {
+        let (url, token) = match self.manage_target(secret, token).await {
             Ok(u) => u,
             Err(r) => return r,
         };
+        let token = token.as_str();
         let headers = header_pairs(req);
         let proof = proof_for(req, &url, &headers);
         match self
@@ -709,7 +714,7 @@ pub(crate) mod tests {
         let body = json_of(&r);
         assert!(body["access_token"]["value"].is_string());
         assert!(
-            body["access_token"]["manage"]
+            body["access_token"]["manage"]["uri"]
                 .as_str()
                 .unwrap()
                 .starts_with("https://as.example.test/api/gnap/tx/token/")
@@ -905,7 +910,7 @@ pub(crate) mod tests {
         let t = &json_of(&r)["access_token"];
         (
             t["value"].as_str().unwrap().to_string(),
-            t["manage"].as_str().unwrap().to_string(),
+            t["manage"]["uri"].as_str().unwrap().to_string(),
         )
     }
 
@@ -939,12 +944,59 @@ pub(crate) mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        assert_eq!(json_of(&r)["access_token"]["manage"], uri.as_str());
+        assert_eq!(json_of(&r)["access_token"]["manage"]["uri"], uri.as_str());
 
         let r = h.handle(&manage_at("DELETE", &k, &new, &uri, "pm3")).await;
         assert_eq!(r.status, 204);
         let again = h.handle(&manage_at("DELETE", &k, &new, &uri, "pm4")).await;
         assert_ne!(again.status, 204, "a revoked token has no manage URI");
+    }
+
+    /// RFC 9635 section 3.2.1: `manage` is an object with the URI and a management `access_token`; that
+    /// token's value is accepted at the URI in place of the managed token's value, and only there.
+    #[tokio::test]
+    async fn the_manage_access_token_value_manages_the_token_at_its_uri() {
+        let (h, k) = (handler(), key());
+        let r = h.handle(&grant_req(&k, "mo1")).await;
+        let t = json_of(&r)["access_token"].clone();
+        let (value, uri) = (
+            t["value"].as_str().unwrap().to_string(),
+            t["manage"]["uri"].as_str().unwrap().to_string(),
+        );
+        let secret = t["manage"]["access_token"]["value"].as_str().unwrap();
+        assert!(uri.ends_with(&format!("/{secret}")), "{uri}");
+        assert_ne!(secret, value);
+
+        // At another token's URI the secret names nothing.
+        let r2 = h.handle(&grant_req(&k, "mo2")).await;
+        let other = json_of(&r2)["access_token"]["manage"]["uri"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let wrong = h
+            .handle(&manage_at("DELETE", &k, secret, &other, "mo3"))
+            .await;
+        assert_eq!(wrong.status, 404);
+
+        // Control: at its own URI the managed token's value still works, and so does the management value.
+        let rotated = h.handle(&manage_at("POST", &k, secret, &uri, "mo4")).await;
+        assert_eq!(
+            rotated.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&rotated.body)
+        );
+        let new = json_of(&rotated)["access_token"]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(new, value);
+        let revoked = h
+            .handle(&manage_at("DELETE", &k, secret, &uri, "mo5"))
+            .await;
+        assert_eq!(revoked.status, 204);
+        let gone = h.handle(&manage_at("DELETE", &k, &new, &uri, "mo6")).await;
+        assert_ne!(gone.status, 204);
     }
 
     #[tokio::test]
