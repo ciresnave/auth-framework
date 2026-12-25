@@ -7,7 +7,7 @@ Each vector has:
 
 - `id`, `rfc`, `section`: where in the RFC the behaviour comes from.
 - `kind`: `positive` (a conforming exchange) or `negative` (a request that must be refused).
-- `config`: the server settings to start from (`enabled`, `transaction_endpoint`, `interaction_base_url`, and optionally `poll_wait_secs`, the continuation wait the server announces and enforces; default 0, no wait).
+- `config`: the server settings to start from (`enabled`, `transaction_endpoint`, `interaction_base_url`, and optionally `poll_wait_secs`, the continuation wait the server announces and enforces; default 0, no wait; and `downstream`, a boolean: when true the server under test is given a downstream policy that derives exactly the access a resource server asks for, from any presented token it holds, RFC 9767 section 4; default false).
 - `client_key`: `dpop` means the replayer generates a fresh P-256 key and puts it in the request as
   `client.key` (`proof: "dpop"`, with the public key as `jwk`). Absent means the request names no key.
 - `proof`: with a `client_key`, what accompanies the request: `valid` (a DPoP proof for `POST` and the
@@ -15,7 +15,7 @@ Each vector has:
   different key than the one named).
 - `steps` (optional): an ordered list, for flows of more than one request. Without it the vector is
   one `transaction` step made of its own `request`, `proof` and `expect`. Each step has `do`:
-  - `transaction`: `request`, `proof` as above; `jti` fixes the proof's `jti` (to send one proof twice).
+  - `transaction`: `request`, `proof` as above; `jti` fixes the proof's `jti` (to send one proof twice). `as: rs` signs as a resource server with its own key, and `existing_access_token` (a saved `$name`) asks for a token derived from that one (RFC 9767 section 4); a server under test needs a downstream policy (`config.downstream`).
   - `approve`: the resource owner approves at the server (not on the wire); saves `interact_ref` and `hash`.
   - `continue`: `transaction`, `token`, `interact_ref`, `interact_hash` (null to omit) and `proof`
     (`valid`, `absent`, `wrong_key`), sent to the continuation URL.
@@ -55,5 +55,5 @@ Rules for adding a vector:
 3. A vector that describes behaviour not yet fixed in a published release is held back until
    that release is out.
 
-Scope of suite version 12: the transaction endpoint, continuation, token rotation and revocation, the interaction hash and the RFC 9635 section 11 checks the endpoint can answer, with DPoP client-key proofs. The server under test grants whatever is requested (a permissive access policy). RFC 9767 and the remaining section 11 checks are added
+Scope of suite version 12: the transaction endpoint, continuation, token rotation and revocation, the interaction hash and the RFC 9635 section 11 checks the endpoint can answer, with DPoP client-key proofs. The server under test grants whatever is requested (a permissive access policy). RFC 9767 section 4 (a token derived from another, revoked with it) is covered; the rest of RFC 9767 and the remaining section 11 checks are added
 in later versions of the suite.
