@@ -3409,6 +3409,44 @@
           }
         }
       ]
+    },
+    {
+      "id": "access-string-reference-kept",
+      "rfc": "RFC 9635",
+      "section": "8.1",
+      "kind": "positive",
+      "description": "An access entry may be a string reference to a predefined set of rights; a grant that includes one carries the same string back in the token's access array.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "client_key": "dpop",
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": {
+              "access": [
+                "dolphin-metadata",
+                {
+                  "type": "read"
+                }
+              ]
+            }
+          },
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token/access/0",
+                "op": "equals",
+                "value": "dolphin-metadata"
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }
