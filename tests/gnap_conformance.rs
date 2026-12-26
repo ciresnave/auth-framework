@@ -260,6 +260,10 @@ fn check(id: &str, vars: &HashMap<String, String>, response: &Value, a: &Value) 
         "not_equals_at" => {
             // Differs from the string at another JSON Pointer of the same response.
             let other_path = a["value"].as_str().expect("not_equals_at value");
+            assert!(
+                other_path.starts_with('/'),
+                "{id}: not_equals_at value must be a JSON Pointer (starting with /), got {other_path}"
+            );
             let g = got.and_then(Value::as_str);
             let o = response.pointer(other_path).and_then(Value::as_str);
             assert!(

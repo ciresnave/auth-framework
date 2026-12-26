@@ -45,7 +45,7 @@ Each vector has:
 - `request`: the JSON body sent to the transaction endpoint (before the replayer adds `client`).
 - `expect.outcome`: `response` (the server answers) or `error` (it refuses).  An `error` may carry `error_contains`, a substring the refusal text must hold.
 - `expect.assert`: checks on a response, each a JSON Pointer `path` and an `op`:
-  `exists`, `absent`, `is_string`, `is_number`, `is_array`, `equals` (with `value`), `starts_with` (with `value`, and something after it), `not_equals_at` (a string different from the one at the JSON Pointer in `value`), `min_length`
+  `exists`, `absent`, `is_string`, `is_number`, `is_array`, `equals` (with `value`), `starts_with` (with `value`, and something after it), `not_equals_at` (a string different from the one at the JSON Pointer in `value`; unlike `not_equals_saved`, `value` is a pointer starting with `/`, never a saved `$name`), `min_length`
   (a string of at least `value` characters) or `not_equals_saved`.
 
 Rules for adding a vector:
