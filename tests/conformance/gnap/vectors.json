@@ -3447,6 +3447,233 @@
           }
         }
       ]
+    },
+    {
+      "id": "tok-multi-two-labelled",
+      "rfc": "RFC 9635",
+      "section": "2.1.2",
+      "kind": "positive",
+      "description": "A request whose access_token is an array of two labelled objects is answered with an array of two tokens (section 3.2.2), each under the label the client chose, with different values.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "client_key": "dpop",
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": [
+              {
+                "access": [
+                  {
+                    "type": "read"
+                  }
+                ],
+                "label": "token1"
+              },
+              {
+                "access": [
+                  {
+                    "type": "write"
+                  }
+                ],
+                "label": "token2"
+              }
+            ]
+          },
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token",
+                "op": "is_array"
+              },
+              {
+                "path": "/access_token/0/label",
+                "op": "equals",
+                "value": "token1"
+              },
+              {
+                "path": "/access_token/1/label",
+                "op": "equals",
+                "value": "token2"
+              },
+              {
+                "path": "/access_token/0/access/0/type",
+                "op": "equals",
+                "value": "read"
+              },
+              {
+                "path": "/access_token/1/access/0/type",
+                "op": "equals",
+                "value": "write"
+              },
+              {
+                "path": "/access_token/0/value",
+                "op": "min_length",
+                "value": 8
+              },
+              {
+                "path": "/access_token/1/value",
+                "op": "min_length",
+                "value": 8
+              },
+              {
+                "path": "/access_token/1/value",
+                "op": "not_equals_at",
+                "value": "/access_token/0/value"
+              },
+              {
+                "path": "/access_token/2",
+                "op": "absent"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tok-multi-single-entry-still-array",
+      "rfc": "RFC 9635",
+      "section": "3.2.2",
+      "kind": "positive",
+      "description": "A request for multiple access tokens that names one object is answered with the structure for multiple access tokens holding one token, never the single-token structure.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "client_key": "dpop",
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": [
+              {
+                "access": [
+                  {
+                    "type": "read"
+                  }
+                ],
+                "label": "only"
+              }
+            ]
+          },
+          "expect": {
+            "outcome": "response",
+            "assert": [
+              {
+                "path": "/access_token",
+                "op": "is_array"
+              },
+              {
+                "path": "/access_token/0/label",
+                "op": "equals",
+                "value": "only"
+              },
+              {
+                "path": "/access_token/0/access/0/type",
+                "op": "equals",
+                "value": "read"
+              },
+              {
+                "path": "/access_token/0/value",
+                "op": "min_length",
+                "value": 8
+              },
+              {
+                "path": "/access_token/1",
+                "op": "absent"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tok-multi-label-missing",
+      "rfc": "RFC 9635",
+      "section": "2.1.2",
+      "kind": "negative",
+      "description": "In a request for multiple access tokens every object must carry a label; an array with an unlabelled object is refused as invalid_request.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "client_key": "dpop",
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": [
+              {
+                "access": [
+                  {
+                    "type": "read"
+                  }
+                ],
+                "label": "token1"
+              },
+              {
+                "access": [
+                  {
+                    "type": "read"
+                  }
+                ]
+              }
+            ]
+          },
+          "expect": {
+            "outcome": "error",
+            "error_contains": "label"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tok-multi-label-duplicate",
+      "rfc": "RFC 9635",
+      "section": "2.1.2",
+      "kind": "negative",
+      "description": "In a request for multiple access tokens the labels must be unique within the request; two objects with the same label are refused as invalid_request.",
+      "config": {
+        "enabled": true,
+        "transaction_endpoint": "/api/gnap/tx"
+      },
+      "client_key": "dpop",
+      "steps": [
+        {
+          "do": "transaction",
+          "proof": "valid",
+          "request": {
+            "access_token": [
+              {
+                "access": [
+                  {
+                    "type": "read"
+                  }
+                ],
+                "label": "same"
+              },
+              {
+                "access": [
+                  {
+                    "type": "read"
+                  }
+                ],
+                "label": "same"
+              }
+            ]
+          },
+          "expect": {
+            "outcome": "error",
+            "error_contains": "label"
+          }
+        }
+      ]
     }
   ]
 }
