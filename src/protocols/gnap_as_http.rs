@@ -140,7 +140,8 @@ impl GnapAsHttp {
     /// must be the one that secret names; the proof is then bound to that token's own URI.
     ///
     /// Returns the URL and the access token value the request is about: with a manage secret the credential
-    /// may be the secret itself (`manage.access_token.value`), which stands for the token's current value.
+    /// may be the token management access token (`manage.access_token.value`), which stands for the
+    /// token's current value.
     async fn manage_target(
         &self,
         secret: Option<&str>,
@@ -460,6 +461,7 @@ fn refuse(e: &AuthError) -> GnapHttpResponse {
 pub(crate) mod tests {
     use super::*;
     use crate::protocols::gnap::{GnapAccessPolicy, GnapAccessRequest, GnapConfig, GnapJwk};
+    use crate::protocols::gnap_wire::GnapAccessTokenResponse;
     use crate::security::secure_jwt::{SecureJwtConfig, SecureJwtValidator};
     use async_trait::async_trait;
     use jsonwebtoken::{Algorithm, EncodingKey};
@@ -632,6 +634,18 @@ pub(crate) mod tests {
             vec![("Authorization", format!("GNAP {token}")), ("DPoP", proof)],
             Vec::new(),
         )
+    }
+
+    /// A token stored before per-token URIs has no management value: its `manage` is the URI only.
+    #[tokio::test]
+    async fn a_token_without_a_manage_secret_rotates_to_a_uri_only_manage_object() {
+        let (h, k) = (handler(), key());
+        let value = token_for(&h, &k, "lg1").await;
+        let r = h.handle(&manage("POST", &k, &value, "lg2")).await;
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        let manage = json_of(&r)["access_token"]["manage"].clone();
+        assert_eq!(manage["uri"], MANAGE);
+        assert!(manage.get("access_token").is_none(), "{manage}");
     }
 
     // ── grant ───────────────────────────────────────────────────────────
@@ -964,8 +978,18 @@ pub(crate) mod tests {
             t["manage"]["uri"].as_str().unwrap().to_string(),
         );
         let secret = t["manage"]["access_token"]["value"].as_str().unwrap();
-        assert!(uri.ends_with(&format!("/{secret}")), "{uri}");
+        let in_uri = uri.rsplit('/').next().unwrap();
+        assert!(!uri.contains(secret) && !uri.contains(&value), "{uri}");
         assert_ne!(secret, value);
+        // The crate's own wire type reads and accepts what was emitted.
+        let wire: GnapAccessTokenResponse = serde_json::from_value(t.clone()).unwrap();
+        wire.validate().unwrap();
+
+        // The URI's last segment only routes: it is not a credential.
+        let routed = h
+            .handle(&manage_at("DELETE", &k, in_uri, &uri, "mo0"))
+            .await;
+        assert_eq!(routed.status, 404);
 
         // At another token's URI the secret names nothing.
         let r2 = h.handle(&grant_req(&k, "mo2")).await;
@@ -986,11 +1010,11 @@ pub(crate) mod tests {
             "{}",
             String::from_utf8_lossy(&rotated.body)
         );
-        let new = json_of(&rotated)["access_token"]["value"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let after = json_of(&rotated)["access_token"].clone();
+        let new = after["value"].as_str().unwrap().to_string();
         assert_ne!(new, value);
+        assert_eq!(after["manage"]["uri"], uri.as_str());
+        assert_eq!(after["manage"]["access_token"]["value"], secret);
         let revoked = h
             .handle(&manage_at("DELETE", &k, secret, &uri, "mo5"))
             .await;
