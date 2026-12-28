@@ -723,6 +723,28 @@ pub trait GnapDownstreamPolicy: Send + Sync {
     ) -> Vec<GnapAccessRequest>;
 }
 
+/// Issues the assertions about an end user that a client may ask for under `subject.assertion_formats`
+/// (RFC 9635 sections 2.2 and 3.4). The crate signs none itself: the deployer's identity provider does.
+///
+/// The service asks only after the resource owner it saw has approved the grant, and only for a format this
+/// issuer lists. The assertion must be about `subject_id` and no one else (section 3.4: every identifier and
+/// assertion returned refers to the same party).
+#[async_trait]
+pub trait GnapAssertionIssuer: Send + Sync {
+    /// The assertion formats this issuer can produce, e.g. `id_token` and `saml2` (section 3.4.1).
+    fn formats(&self) -> Vec<String>;
+
+    /// The assertion value in `format` for `subject_id`, or `None` to release none: for `id_token` a JWT in
+    /// compact form, for `saml2` the assertion as base64url without padding. `client_key_thumbprint`
+    /// identifies the key of the client instance the assertion is for, `None` when that instance has none.
+    async fn assert(
+        &self,
+        subject_id: &str,
+        client_key_thumbprint: Option<&str>,
+        format: &str,
+    ) -> Option<String>;
+}
+
 /// What the authorization server hands back to the client when the resource owner approves a
 /// transaction that uses an interaction `finish` method (RFC 9635 section 4.2).
 ///
@@ -766,6 +788,8 @@ pub struct GnapService {
     /// Decides what a resource server may derive from a token it holds (RFC 9767 section 4); without
     /// one every request with `existing_access_token` is refused.
     downstream: Option<Arc<dyn GnapDownstreamPolicy>>,
+    /// Issues subject assertions; without one none is returned. See [`GnapService::with_assertion_issuer`].
+    assertions: Option<Arc<dyn GnapAssertionIssuer>>,
     /// Told when a client key is revoked by key id (KM5); see [`GnapService::with_revocation_sink`].
     revocation_sink: Option<Arc<dyn crate::keys::RevocationSink>>,
     /// Active transactions (keyed by transaction ID)
@@ -893,6 +917,7 @@ impl GnapService {
             config,
             policy: None,
             downstream: None,
+            assertions: None,
             revocation_sink: None,
             transactions: Arc::new(InMemoryTransactionStore::new()),
             issued_tokens: Arc::new(InMemoryTokenStore::new()),
@@ -1072,6 +1097,20 @@ impl GnapService {
     pub fn with_downstream_policy(mut self, policy: Arc<dyn GnapDownstreamPolicy>) -> Self {
         self.downstream = Some(policy);
         self
+    }
+
+    /// Set who issues the subject assertions a client may ask for (RFC 9635 section 3.4). Without one, none
+    /// is returned.
+    pub fn with_assertion_issuer(mut self, issuer: Arc<dyn GnapAssertionIssuer>) -> Self {
+        self.assertions = Some(issuer);
+        self
+    }
+
+    /// The assertion formats the configured [`GnapAssertionIssuer`] lists, empty without one.
+    pub fn assertion_formats(&self) -> Vec<String> {
+        self.assertions
+            .as_ref()
+            .map_or_else(Vec::new, |issuer| issuer.formats())
     }
 
     /// Publish every key revoked through [`GnapService::revoke_client_key_by_kid`] to `sink` (KM5).
@@ -2790,6 +2829,13 @@ impl GnapService {
                         txn.subject_id.as_deref(),
                         self.issuer_identifier(),
                     );
+                    self.add_assertions(
+                        &mut subject_resp,
+                        &subject_req,
+                        txn.subject_id.as_deref(),
+                        key_thumbprint.as_deref(),
+                    )
+                    .await;
                     Self::stamp_subject_updated_at(&mut subject_resp, txn.subject_updated_at);
                     response.insert(
                         "subject".to_string(),
@@ -3872,24 +3918,12 @@ impl GnapService {
     ) -> serde_json::Map<String, serde_json::Value> {
         let mut resp = serde_json::Map::new();
 
-        // A client-named subject is a hint (section 11.13): release only to the user it names.
-        let named_ok = request.sub_ids.is_empty()
-            || subject_id.is_some_and(|sid| {
-                request.sub_ids.iter().any(|named| {
-                    let field = |k: &str| named.get(k).and_then(|v| v.as_str());
-                    match field("format") {
-                        Some("opaque") => field("id") == Some(sid),
-                        Some("email") => field("email") == Some(sid),
-                        Some("iss_sub") => {
-                            field("sub") == Some(sid) && issuer.is_some() && field("iss") == issuer
-                        }
-                        _ => false,
-                    }
-                })
-            });
-
-        // Return sub_ids in requested formats
-        if let Some(sid) = subject_id.filter(|_| named_ok) {
+        // Return sub_ids in requested formats. A request for assertions alone asks for no identifier.
+        let asks_identifiers =
+            !request.sub_id_formats.is_empty() || request.assertion_formats.is_empty();
+        if let Some(sid) =
+            Self::releasable_subject(request, subject_id, issuer).filter(|_| asks_identifiers)
+        {
             let mut sub_ids = Vec::new();
             for fmt in &request.sub_id_formats {
                 match fmt.as_str() {
@@ -3934,13 +3968,72 @@ impl GnapService {
         resp
     }
 
+    /// The approved user, when subject information about them may be released at all. A subject the client
+    /// names is a hint (section 11.13): release only to the user it names.
+    fn releasable_subject<'a>(
+        request: &GnapSubjectRequest,
+        subject_id: Option<&'a str>,
+        issuer: Option<&str>,
+    ) -> Option<&'a str> {
+        subject_id.filter(|sid| {
+            request.sub_ids.is_empty()
+                || request.sub_ids.iter().any(|named| {
+                    let field = |k: &str| named.get(k).and_then(|v| v.as_str());
+                    match field("format") {
+                        Some("opaque") => field("id") == Some(sid),
+                        Some("email") => field("email") == Some(sid),
+                        Some("iss_sub") => {
+                            field("sub") == Some(sid) && issuer.is_some() && field("iss") == issuer
+                        }
+                        _ => false,
+                    }
+                })
+        })
+    }
+
+    /// Add `assertions` (RFC 9635 section 3.4) in the requested formats the configured issuer lists, about
+    /// the same user as `sub_ids` and under the same rule.
+    async fn add_assertions(
+        &self,
+        response: &mut serde_json::Map<String, serde_json::Value>,
+        request: &GnapSubjectRequest,
+        subject_id: Option<&str>,
+        client_key_thumbprint: Option<&str>,
+    ) {
+        let Some(issuer) = &self.assertions else {
+            return;
+        };
+        let Some(sid) = Self::releasable_subject(request, subject_id, self.issuer_identifier())
+        else {
+            return;
+        };
+        let offered = issuer.formats();
+        let mut assertions = Vec::new();
+        let mut asked: Vec<&String> = Vec::new();
+        for format in &request.assertion_formats {
+            if !offered.contains(format) || asked.contains(&format) {
+                continue;
+            }
+            asked.push(format);
+            if let Some(value) = issuer.assert(sid, client_key_thumbprint, format).await {
+                assertions.push(serde_json::json!({ "format": format, "value": value }));
+            }
+        }
+        if !assertions.is_empty() {
+            response.insert(
+                "assertions".to_string(),
+                serde_json::Value::Array(assertions),
+            );
+        }
+    }
+
     /// Add `updated_at` (RFC 9635 section 3.4, an ISO 8601 timestamp) to released subject information. Nothing
     /// released, or no known time, means no `updated_at`.
     fn stamp_subject_updated_at(
         subject: &mut serde_json::Map<String, serde_json::Value>,
         at: Option<u64>,
     ) {
-        if !subject.contains_key("sub_ids") {
+        if !subject.contains_key("sub_ids") && !subject.contains_key("assertions") {
             return;
         }
         let stamp = at
@@ -5568,6 +5661,121 @@ mod tests {
                 .with_issuer("https://as.example.test")
                 .is_ok()
         );
+    }
+
+    /// Issues `<format>:<subject>:<thumbprint>` for the formats it lists.
+    struct TestAssertions;
+
+    #[async_trait]
+    impl GnapAssertionIssuer for TestAssertions {
+        fn formats(&self) -> Vec<String> {
+            vec!["id_token".to_string()]
+        }
+
+        async fn assert(
+            &self,
+            subject_id: &str,
+            thumbprint: Option<&str>,
+            format: &str,
+        ) -> Option<String> {
+            Some(format!(
+                "{format}:{subject_id}:{}",
+                thumbprint.unwrap_or("-")
+            ))
+        }
+    }
+
+    /// The `subject` of an approved grant asking for `request`, approved by `user-42`.
+    async fn released_subject(
+        service: &GnapService,
+        request: GnapSubjectRequest,
+    ) -> serde_json::Value {
+        let started = service
+            .handle_transaction(GnapTransactionRequest {
+                client: Some(test_client_info(test_ec_jwk())),
+                interact: Some(GnapInteractionRequirements {
+                    start: vec!["redirect".to_string()],
+                    finish: None,
+                    hints: None,
+                }),
+                access_token_request: None,
+                subject: Some(request),
+                user: None,
+                existing_access_token: None,
+            })
+            .await
+            .unwrap();
+        assert!(
+            started.to_string().find("id_token:").is_none(),
+            "nothing is asserted before approval: {started}"
+        );
+        let cont = started["continue"]["access_token"]["value"]
+            .as_str()
+            .unwrap();
+        let id = started["continue"]["uri"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap();
+        service
+            .approve_transaction(id, Some("user-42"))
+            .await
+            .unwrap();
+        service
+            .continue_transaction(id, cont, None, None)
+            .await
+            .unwrap()["subject"]
+            .clone()
+    }
+
+    fn assertion_request(formats: &[&str], sub_ids: Vec<serde_json::Value>) -> GnapSubjectRequest {
+        GnapSubjectRequest {
+            sub_id_formats: vec![],
+            assertion_formats: formats.iter().map(|f| f.to_string()).collect(),
+            sub_ids,
+        }
+    }
+
+    #[tokio::test]
+    async fn section_3_4_requested_assertions_are_returned_for_the_approving_user() {
+        let service = test_service().with_assertion_issuer(Arc::new(TestAssertions));
+        let thumbprint = GnapService::jwk_thumbprint(&test_ec_jwk()).unwrap();
+
+        let subject = released_subject(
+            &service,
+            assertion_request(&["saml2", "id_token", "id_token"], vec![]),
+        )
+        .await;
+
+        let expected = format!("id_token:user-42:{thumbprint}");
+        assert_eq!(
+            subject["assertions"],
+            serde_json::json!([{"format": "id_token", "value": expected}]),
+            "once, and only the format the issuer lists: {subject}"
+        );
+        assert!(subject.get("sub_ids").is_none(), "{subject}");
+        assert!(subject.get("updated_at").is_some(), "{subject}");
+    }
+
+    #[tokio::test]
+    async fn section_11_13_no_assertion_about_a_user_the_client_did_not_name() {
+        let service = test_service().with_assertion_issuer(Arc::new(TestAssertions));
+        let named = |id: &str| vec![serde_json::json!({"format": "opaque", "id": id})];
+
+        let other = released_subject(&service, assertion_request(&["id_token"], named("x"))).await;
+        assert!(other.get("assertions").is_none(), "{other}");
+        let same =
+            released_subject(&service, assertion_request(&["id_token"], named("user-42"))).await;
+        assert!(same.get("assertions").is_some(), "control: {same}");
+    }
+
+    #[tokio::test]
+    async fn section_3_4_no_issuer_no_assertions() {
+        let service = test_service();
+        let subject = released_subject(&service, assertion_request(&["id_token"], vec![])).await;
+        assert!(subject.get("assertions").is_none(), "{subject}");
+        assert!(service.assertion_formats().is_empty());
     }
 
     #[test]
