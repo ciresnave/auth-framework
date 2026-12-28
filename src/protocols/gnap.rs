@@ -2191,6 +2191,8 @@ impl GnapService {
         };
 
         let issued_manage = Some(uuid::Uuid::new_v4().to_string());
+        // The management token's value: a second secret, since the URI must not hold it (3.2.1).
+        let issued_manage_value = Some(uuid::Uuid::new_v4().to_string());
         let issued = GnapIssuedToken {
             value: access_token.clone(),
             access: access_requests.to_vec(),
@@ -2200,6 +2202,7 @@ impl GnapService {
             key_jwk,
             transaction_id: transaction_id.to_string(),
             manage_token: issued_manage.clone(),
+            manage_value: issued_manage_value.clone(),
             label: label.map(str::to_string),
             parent: presented.and_then(|p| p.manage_token.clone()),
         };
@@ -2251,7 +2254,7 @@ impl GnapService {
         // Include manage URI for token lifecycle operations
         token_obj.insert(
             "manage".to_string(),
-            serde_json::Value::String(self.manage_uri(issued_manage.as_deref())),
+            self.manage_object(issued_manage.as_deref(), issued_manage_value.as_deref()),
         );
 
         // No `key` field: the token is bound to the key the client presented, which RFC 9635 section 3.2.1
@@ -3321,6 +3324,51 @@ impl GnapService {
         self.absolute_on_origin(path)
     }
 
+    /// The `manage` field of an access token (RFC 9635 section 3.2.1): the management URI and, for a token
+    /// that has a management value, an `access_token` object holding it. That value is not part of the URI.
+    fn manage_object(
+        &self,
+        manage_token: Option<&str>,
+        manage_value: Option<&str>,
+    ) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        m.insert(
+            "uri".into(),
+            serde_json::Value::String(self.manage_uri(manage_token)),
+        );
+        // The value works only at a per-token URI, so it is not given out with the shared one.
+        let routable = manage_token.is_some_and(is_valid_manage_secret);
+        if let Some(value) = manage_value.filter(|_| routable) {
+            m.insert(
+                "access_token".into(),
+                serde_json::json!({ "value": value, "access": ["management"] }),
+            );
+        }
+        serde_json::Value::Object(m)
+    }
+
+    /// The access token a credential presented at the management URI of `manage_token` stands for:
+    /// the token's own value (returned as it is, or the value it replaced within the rotation-retry
+    /// window) or its `manage.access_token.value`, which stands for the current value. `None` when it
+    /// names no token. This only identifies the token: its key proof is still required.
+    pub(crate) async fn manage_credential_token(
+        &self,
+        manage_token: &str,
+        presented: &str,
+    ) -> Result<Option<String>> {
+        if let Some(current) = self.issued_tokens.get_by_manage_token(manage_token).await?
+            && current.manage_value.as_deref().is_some_and(|v| {
+                crate::security::secure_utils::SecureComparison::constant_time_eq(v, presented)
+            })
+        {
+            return Ok(Some(current.value));
+        }
+        Ok(self
+            .manage_secret_names(manage_token, presented)
+            .await?
+            .then(|| presented.to_string()))
+    }
+
     /// `path` on the origin of the interaction base URL, when there is one.
     fn absolute_on_origin(&self, path: String) -> String {
         let origin = self
@@ -3638,6 +3686,12 @@ impl GnapService {
             // The management URI names the grant of the token, not its value: a rotation keeps it, so a
             // client that retries a rotation it never saw answered finds the same URI.
             manage_token: old.manage_token.clone(),
+            // A token stored before tokens had a management value gets one here.
+            manage_value: old.manage_value.clone().or_else(|| {
+                old.manage_token
+                    .is_some()
+                    .then(|| uuid::Uuid::new_v4().to_string())
+            }),
             label: old.label.clone(),
             parent: old.parent.clone(),
         };
@@ -3659,7 +3713,10 @@ impl GnapService {
         );
         token_obj.insert(
             "manage".to_string(),
-            serde_json::Value::String(self.manage_uri(new_token.manage_token.as_deref())),
+            self.manage_object(
+                new_token.manage_token.as_deref(),
+                new_token.manage_value.as_deref(),
+            ),
         );
         let access_json: Vec<serde_json::Value> = old
             .access

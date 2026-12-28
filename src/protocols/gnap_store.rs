@@ -64,6 +64,11 @@ pub struct GnapIssuedToken {
     /// stored before this field existed: such a token is managed by its value, as before.
     #[serde(default)]
     pub manage_token: Option<String>,
+    /// The value of the token management access token (RFC 9635 3.2.1 `manage.access_token`), which
+    /// stands for this token at its management URL. It is not part of that URL. `None` for a record
+    /// stored before this field existed.
+    #[serde(default)]
+    pub manage_value: Option<String>,
     /// The client's label for this token (RFC 9635 2.1 `label`), echoed back at issue and rotation.
     #[serde(default)]
     pub label: Option<String>,
@@ -101,6 +106,7 @@ impl GnapIssuedToken {
             key_jwk: None,
             transaction_id: transaction_id.into(),
             manage_token: None,
+            manage_value: None,
             label: None,
             parent: None,
         }
@@ -134,6 +140,12 @@ impl GnapIssuedToken {
         self
     }
 
+    /// Set the value of the token management access token.
+    pub fn with_manage_value(mut self, manage_value: Option<String>) -> Self {
+        self.manage_value = manage_value;
+        self
+    }
+
     /// Set the client's label.
     pub fn with_label(mut self, label: Option<String>) -> Self {
         self.label = label;
@@ -155,6 +167,13 @@ impl std::fmt::Debug for GnapIssuedToken {
             "manage_token",
             &self
                 .manage_token
+                .as_ref()
+                .map(crate::utils::redact::redacted),
+        );
+        d.field(
+            "manage_value",
+            &self
+                .manage_value
                 .as_ref()
                 .map(crate::utils::redact::redacted),
         );
