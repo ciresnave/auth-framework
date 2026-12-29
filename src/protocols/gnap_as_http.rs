@@ -173,13 +173,18 @@ impl GnapAsHttp {
     /// what this crate does: the `dpop`, `httpsig`, `jwsd` and `jws` proof methods, the `redirect` start mode and finish
     /// method, and key rotation for tokens bound under `jws` or `jwsd`.
     fn discovery_document(&self) -> Value {
-        json!({
+        let mut document = json!({
             "grant_request_endpoint": self.grant_url,
             "interaction_start_modes_supported": ["redirect"],
             "interaction_finish_methods_supported": ["redirect"],
             "key_proofs_supported": ["dpop", "httpsig", "jwsd", "jws"],
             "key_rotation_supported": true,
-        })
+        });
+        let assertions = self.service.assertion_formats();
+        if !assertions.is_empty() {
+            document["assertion_formats_supported"] = json!(assertions);
+        }
+        document
     }
 
     async fn grant(&self, req: &GnapHttpRequest) -> GnapHttpResponse {
@@ -903,6 +908,36 @@ pub(crate) mod tests {
             json!(["redirect"])
         );
         assert_eq!(doc["key_rotation_supported"], true);
+    }
+
+    /// RFC 9635 section 9: the formats the configured issuer lists are advertised, and nothing without one.
+    #[tokio::test]
+    async fn the_discovery_document_lists_the_assertion_formats_of_the_issuer() {
+        struct IdTokens;
+
+        #[async_trait::async_trait]
+        impl crate::protocols::gnap::GnapAssertionIssuer for IdTokens {
+            fn formats(&self) -> Vec<String> {
+                vec!["id_token".to_string()]
+            }
+
+            async fn assert(&self, _: &str, _: Option<&str>, _: &str) -> Option<String> {
+                None
+            }
+        }
+
+        let service = Arc::new(
+            GnapService::new(GnapConfig::default()).with_assertion_issuer(Arc::new(IdTokens)),
+        );
+        let manager =
+            DpopManager::new(SecureJwtValidator::new(SecureJwtConfig::default()).unwrap());
+        let h = GnapAsHttp::new(service, Arc::new(manager), GRANT);
+        let options = req("OPTIONS", "/api/gnap/tx", vec![], Vec::new());
+
+        let with = json_of(&h.handle(&options).await);
+        assert_eq!(with["assertion_formats_supported"], json!(["id_token"]));
+        let without = json_of(&handler().handle(&options).await);
+        assert!(without.get("assertion_formats_supported").is_none());
     }
 
     #[tokio::test]
